@@ -69,15 +69,18 @@ test("json edit mode formats valid json and reports syntax errors", async ({ loo
 	const edit = toolbar.getByRole("button", { name: "Edit mode" });
 	const preview = toolbar.getByRole("button", { name: "Preview mode" });
 	const format = toolbar.getByRole("button", { name: "Format JSON" });
+	const unescape = toolbar.getByRole("button", { name: "Unescape JSON" });
 	const open = (filename: string) => page.locator(".library-sidebar .asset-row").filter({ hasText: filename }).click();
 
 	await open("config.json");
 	await expect(format).toHaveCount(0);
+	await expect(unescape).toHaveCount(0);
 
 	await edit.click();
 	const source = page.getByRole("textbox", { name: "Edit config.json" });
 	await expect(source).toBeFocused();
 	await expect(format).toBeVisible();
+	await expect(unescape).toBeVisible();
 
 	await format.click();
 	const expectedFormatted = '{\n  "enabled": true,\n  "nested": {\n    "count": 2,\n    "tags": [\n      "a",\n      "b"\n    ]\n  }\n}';
@@ -85,6 +88,17 @@ test("json edit mode formats valid json and reports syntax errors", async ({ loo
 	await preview.click();
 	await expect(page.locator(".text-preview")).toHaveText(expectedFormatted);
 	expect(await readFile(json, "utf8")).toBe(expectedFormatted);
+
+	await edit.click();
+	await expect(source).toBeFocused();
+	await source.press("ControlOrMeta+a");
+	await page.keyboard.insertText('{\n  "graph_input": "{\\"actual_model\\":\\"gpt-image-2.5-flare\\",\\"height\\":1080,\\"width\\":1920}"\n}');
+	await unescape.click();
+	const expectedUnescaped = '{\n  "graph_input": {\n    "actual_model": "gpt-image-2.5-flare",\n    "height": 1080,\n    "width": 1920\n  }\n}';
+	await expect(source).toBeFocused();
+	await preview.click();
+	await expect(page.locator(".text-preview")).toHaveText(expectedUnescaped);
+	expect(await readFile(json, "utf8")).toBe(expectedUnescaped);
 
 	await edit.click();
 	await expect(source).toBeFocused();
@@ -106,4 +120,5 @@ test("json edit mode formats valid json and reports syntax errors", async ({ loo
 	await edit.click();
 	await expect(page.getByRole("textbox", { name: "Edit plain.txt" })).toBeFocused();
 	await expect(format).toHaveCount(0);
+	await expect(unescape).toHaveCount(0);
 });

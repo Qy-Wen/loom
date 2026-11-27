@@ -16,7 +16,7 @@ import { useLocale } from "../../locale.tsx";
 import { DocumentModeButton } from "./document-mode-button.tsx";
 import { FavoriteButton } from "./favorite-button.tsx";
 import { HtmlPagePreview } from "./html-page-preview.tsx";
-import { formatJson } from "./json-format.ts";
+import { formatJson, unescapeJson, type JsonFormatResult } from "./json-format.ts";
 import { TextFileSave, type TextFiles } from "./text-file-save.ts";
 import { TextPreview } from "./text-preview.tsx";
 
@@ -172,11 +172,11 @@ export function TextWorkbench({ asset, html: renderHtml, favorite, onToggleFavor
 		finally { setSwitching(false); }
 	}
 
-	function handleFormatJson(): void {
+	function applyJsonTransform(transform: (source: string) => JsonFormatResult): void {
 		const view = viewRef.current;
 		if (!view || !save || readOnly) return;
 		const source = view.state.doc.toString();
-		const result = formatJson(source);
+		const result = transform(source);
 		if (!result.ok) {
 			setFormatError(result.message);
 			if (result.offset !== null) {
@@ -212,14 +212,21 @@ export function TextWorkbench({ asset, html: renderHtml, favorite, onToggleFavor
 						if (editing) void showPreview();
 						else setEditing(true);
 					}} />
-				{editing && isJson && !readOnly && (
+				{editing && isJson && !readOnly && <>
 					<button type="button" aria-label={t.preview.formatJson} data-tooltip={t.preview.formatJson}
-						disabled={!save} onMouseDown={(event) => event.preventDefault()} onClick={handleFormatJson}>
+						disabled={!save} onMouseDown={(event) => event.preventDefault()} onClick={() => applyJsonTransform(formatJson)}>
 						<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
 							<path d="M4 6h16M8 10h12M8 14h10M4 18h16" />
 						</svg>
 					</button>
-				)}
+					<button type="button" aria-label={t.preview.unescapeJson} data-tooltip={t.preview.unescapeJson}
+						disabled={!save} onMouseDown={(event) => event.preventDefault()} onClick={() => applyJsonTransform(unescapeJson)}>
+						<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+							<path d="M8 4a2 2 0 0 0-2 2v4a2 2 0 0 1-2 2 2 2 0 0 1 2 2v4a2 2 0 0 0 2 2" />
+							<path d="M16 4a2 2 0 0 1 2 2v4a2 2 0 0 0 2 2 2 2 0 0 0-2 2v4a2 2 0 0 1-2 2" />
+						</svg>
+					</button>
+				</>}
 			</div>
 			{readOnly && <div className="markdown-mode-notice" role="note">{t.preview.editorReadOnly}</div>}
 			{!editing && (renderHtml ? <HtmlPagePreview src={url.href} title={title} readOnly={readOnly} />
