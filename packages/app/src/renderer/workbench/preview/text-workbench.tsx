@@ -16,6 +16,7 @@ import { useLocale } from "../../locale.tsx";
 import { DocumentModeButton } from "./document-mode-button.tsx";
 import { FavoriteButton } from "./favorite-button.tsx";
 import { HtmlPagePreview } from "./html-page-preview.tsx";
+import { formatJson } from "./json-format.ts";
 import { TextFileSave, type TextFiles } from "./text-file-save.ts";
 import { TextPreview } from "./text-preview.tsx";
 
@@ -69,6 +70,7 @@ export function TextWorkbench({ asset, html: renderHtml, favorite, onToggleFavor
 	const [switching, setSwitching] = useState(false);
 	const [save, setSave] = useState<TextFileSave | null>(() => sessions.get(sessionKey) ?? null);
 	const [error, setError] = useState<string | null>(null);
+	const [formatError, setFormatError] = useState<string | null>(null);
 	const [loadAttempt, retryLoad] = useState(0);
 	const [, renderSaveState] = useState(0);
 	const hostRef = useRef<HTMLDivElement>(null);
@@ -112,6 +114,7 @@ export function TextWorkbench({ asset, html: renderHtml, favorite, onToggleFavor
 
 	const editorLabel = t.preview.editorLabel(filename);
 	const extension = extensionOf(filename);
+	const isJson = !renderHtml && extension === ".json";
 	const searchPhrases = t.preview.searchPhrases;
 	useEffect(() => {
 		if (!hostRef.current || !save || readOnly) return;
@@ -129,8 +132,11 @@ export function TextWorkbench({ asset, html: renderHtml, favorite, onToggleFavor
 					indentWithTab, ...searchKeymap, ...historyKeymap, ...defaultKeymap,
 				]),
 				EditorView.updateListener.of((update) => {
-					if (update.docChanged && !update.transactions.some((transaction) => transaction.annotation(replaceSource))) {
-						save.edit(update.state.doc.toString());
+					if (update.docChanged) {
+						setFormatError(null);
+						if (!update.transactions.some((transaction) => transaction.annotation(replaceSource))) {
+							save.edit(update.state.doc.toString());
+						}
 					}
 				}),
 				EditorView.domEventHandlers({ blur: () => { flush(save); } }),
@@ -160,9 +166,38 @@ export function TextWorkbench({ asset, html: renderHtml, favorite, onToggleFavor
 		setSwitching(true);
 		try {
 			await save?.flush();
+			setFormatError(null);
 			setEditing(false);
 		} catch { /* The save status offers recovery in the editor. */ }
 		finally { setSwitching(false); }
+	}
+
+	function handleFormatJson(): void {
+		const view = viewRef.current;
+		if (!view || !save || readOnly) return;
+		const source = view.state.doc.toString();
+		const result = formatJson(source);
+		if (!result.ok) {
+			setFormatError(result.message);
+			if (result.offset !== null) {
+				const pos = Math.max(0, Math.min(result.offset, view.state.doc.length));
+				view.dispatch({
+					selection: { anchor: pos },
+					effects: EditorView.scrollIntoView(pos, { y: "center" }),
+				});
+			}
+			view.focus();
+			return;
+		}
+		setFormatError(null);
+		if (result.text !== source) {
+			view.dispatch({
+				changes: { from: 0, to: view.state.doc.length, insert: result.text },
+				selection: { anchor: Math.min(view.state.selection.main.head, result.text.length) },
+				scrollIntoView: true,
+			});
+		}
+		view.focus();
 	}
 
 	const url = new URL(assetPreviewUrl(asset));
@@ -177,6 +212,14 @@ export function TextWorkbench({ asset, html: renderHtml, favorite, onToggleFavor
 						if (editing) void showPreview();
 						else setEditing(true);
 					}} />
+				{editing && isJson && !readOnly && (
+					<button type="button" aria-label={t.preview.formatJson} data-tooltip={t.preview.formatJson}
+						disabled={!save} onMouseDown={(event) => event.preventDefault()} onClick={handleFormatJson}>
+						<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+							<path d="M4 6h16M8 10h12M8 14h10M4 18h16" />
+						</svg>
+					</button>
+				)}
 			</div>
 			{readOnly && <div className="markdown-mode-notice" role="note">{t.preview.editorReadOnly}</div>}
 			{!editing && (renderHtml ? <HtmlPagePreview src={url.href} title={title} readOnly={readOnly} />
@@ -185,6 +228,12 @@ export function TextWorkbench({ asset, html: renderHtml, favorite, onToggleFavor
 			{editing && !save && (error
 				? <div className="markdown-editor-status" role="alert"><span className="markdown-editor-problem">{error}</span><button type="button" onClick={() => retryLoad((attempt) => attempt + 1)}>{t.preview.editorRetry}</button></div>
 				: <div className="preview-loading" role="status">{t.preview.loadingText}</div>)}
+			{editing && isJson && formatError && (
+				<div className="markdown-editor-status" role="alert">
+					<span className="markdown-editor-problem">{t.preview.invalidJson(formatError)}</span>
+					<button type="button" onClick={() => setFormatError(null)}>{t.app.dismiss}</button>
+				</div>
+			)}
 			{editing && save && (save.state === "error" || save.state === "conflict") && (
 				<div className="markdown-editor-status" role="status">
 					{save.state === "error" && <><span className="markdown-editor-problem">{t.preview.editorFailed(save.error ?? "")}</span><button type="button" onClick={() => flush(save)}>{t.preview.editorRetry}</button></>}

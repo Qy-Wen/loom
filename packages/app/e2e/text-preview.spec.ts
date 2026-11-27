@@ -52,3 +52,58 @@ test("text files opened from the library can be previewed, edited and saved", as
 	await expect(text).toContainText("hello");
 	await expect(edit).toBeEnabled();
 });
+
+test("json edit mode formats valid json and reports syntax errors", async ({ loomPage: page, electronApp }) => {
+	test.skip(!electronApp, "isolated Electron required");
+	const root = () => page.evaluate(async () => (await window.loom.getLibrarySnapshot()).rootPath);
+	await expect.poll(root).toBeTruthy();
+	const library = (await root())!;
+	const json = join(library, "config.json");
+	const txt = join(library, "plain.txt");
+	await Promise.all([
+		writeFile(json, '{"enabled":true,"nested":{"count":2,"tags":["a","b"]}}'),
+		writeFile(txt, '{"notJsonFile":true}'),
+	]);
+
+	const toolbar = page.getByRole("toolbar", { name: "Text view" });
+	const edit = toolbar.getByRole("button", { name: "Edit mode" });
+	const preview = toolbar.getByRole("button", { name: "Preview mode" });
+	const format = toolbar.getByRole("button", { name: "Format JSON" });
+	const open = (filename: string) => page.locator(".library-sidebar .asset-row").filter({ hasText: filename }).click();
+
+	await open("config.json");
+	await expect(format).toHaveCount(0);
+
+	await edit.click();
+	const source = page.getByRole("textbox", { name: "Edit config.json" });
+	await expect(source).toBeFocused();
+	await expect(format).toBeVisible();
+
+	await format.click();
+	const expectedFormatted = '{\n  "enabled": true,\n  "nested": {\n    "count": 2,\n    "tags": [\n      "a",\n      "b"\n    ]\n  }\n}';
+	await expect(source).toBeFocused();
+	await preview.click();
+	await expect(page.locator(".text-preview")).toHaveText(expectedFormatted);
+	expect(await readFile(json, "utf8")).toBe(expectedFormatted);
+
+	await edit.click();
+	await expect(source).toBeFocused();
+	await source.press("ControlOrMeta+a");
+	await page.keyboard.insertText('{"a": 1,}');
+	await format.click();
+	const alert = page.locator(".text-workbench [role='alert']");
+	await expect(alert).toContainText("Invalid JSON:");
+	await expect(source).toBeFocused();
+	// Caret jumps right before the unexpected '}', so Backspace removes the trailing comma.
+	await page.keyboard.press("Backspace");
+	await expect(alert).toHaveCount(0);
+	await format.click();
+	await preview.click();
+	await expect(page.locator(".text-preview")).toHaveText('{\n  "a": 1\n}');
+	expect(await readFile(json, "utf8")).toBe('{\n  "a": 1\n}');
+
+	await open("plain.txt");
+	await edit.click();
+	await expect(page.getByRole("textbox", { name: "Edit plain.txt" })).toBeFocused();
+	await expect(format).toHaveCount(0);
+});

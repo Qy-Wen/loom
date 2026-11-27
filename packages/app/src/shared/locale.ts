@@ -286,6 +286,8 @@ export const messages = defineLocale(
 			editMode: "Edit mode",
 			readingMode: "Reading mode",
 			sourceMode: "Source mode",
+			formatJson: "Format JSON",
+			invalidJson: (message: string) => `Invalid JSON: ${message}`,
 			insertLabel: "Insert",
 			insertCommands: {
 				heading1: "Heading 1", heading2: "Heading 2", heading3: "Heading 3",
@@ -1185,6 +1187,8 @@ export const messages = defineLocale(
 			editMode: "编辑模式",
 			readingMode: "阅读模式",
 			sourceMode: "源码模式",
+			formatJson: "格式化 JSON",
+			invalidJson: (message) => `JSON 语法错误：${message}`,
 			insertLabel: "插入",
 			insertCommands: {
 				heading1: "一级标题", heading2: "二级标题", heading3: "三级标题",

@@ -935,6 +935,7 @@
 }
 
 .markdown-editor-status button {
+	flex: 0 0 auto;
 	height: var(--lm-size-md);
 	padding: 0 var(--lm-space-4);
 	border: 1px solid var(--lm-border-default);
