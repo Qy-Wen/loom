@@ -16,8 +16,8 @@ import { SettingsCloud } from "./settings-cloud.tsx";
 import { SettingsModelsPane } from "./settings-models.tsx";
 import { SettingsSaveQueue } from "./settings-save-queue.ts";
 
-type SettingsTab = "general" | "models" | "cloud" | "mcp" | "skills" | "access" | "agent";
-const TAB_IDS: SettingsTab[] = ["general", "models", "cloud", "mcp", "skills", "access", "agent"];
+type SettingsTab = "general" | "models" | "cloud" | "agent" | "mcp" | "skills" | "access";
+const TAB_IDS: SettingsTab[] = ["general", "models", "cloud", "agent", "mcp", "skills", "access"];
 
 export function SettingsPage({ onClose }: { onClose: () => void }): React.JSX.Element {
 	const { t, commitLanguage } = useLocale();
