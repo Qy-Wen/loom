@@ -26,6 +26,23 @@
 	border-bottom: 1px solid var(--lm-border-subtle);
 }
 
+/* On macOS this bar is the title row. Drag the empty parts; keep the controls clickable. */
+.workbench.mac-icon-title > .folder-browser > .browser-bar {
+	-webkit-app-region: drag;
+	padding-inline-start: max(
+		calc(var(--lm-space-6) + 5px),
+		calc(var(--workbench-start-inset) + var(--mac-window-controls-inset) + var(--mac-window-actions-width) + var(--lm-space-2) - var(--library-track-width) - var(--library-track-gap))
+	);
+}
+
+.workbench.mac-icon-title > .folder-browser > .browser-bar > .browser-crumbs {
+	-webkit-app-region: drag;
+}
+
+.workbench.mac-icon-title > .folder-browser > .browser-bar :is(button, input, .browser-search, .browser-icon-size, .file-sort) {
+	-webkit-app-region: no-drag;
+}
+
 .browser-crumbs {
 	display: flex;
 	flex: 1 1 auto;

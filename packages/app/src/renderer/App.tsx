@@ -1624,6 +1624,8 @@ export function App(): React.JSX.Element {
 			<FileHistoryButtons mac={mac} canBack={navigation.canBack} canForward={navigation.canForward} move={moveHistory} />
 		</>
 	);
+	// Icon mode has no file tabs, so the folder toolbar takes the title row and lines up with the panel tabs.
+	const macIconTitle = macLayout && iconMode && workbenchView === "library" && library.rootPath !== null;
 	const assetTabStrip = workbenchView === "library" && !iconMode && (
 		<TabStrip
 			tabs={tabs}
@@ -1739,8 +1741,8 @@ export function App(): React.JSX.Element {
 						onDoubleClick={resetLibraryWidth}
 					/>
 
-					<main className="workbench">
-						{macLayout ? (
+					<main className={`workbench${macIconTitle ? " mac-icon-title" : ""}`}>
+						{macLayout && !macIconTitle ? (
 							<header className="window-bar mac">
 								{assetTabStrip}
 								<div className="window-drag-space" aria-hidden="true" />
