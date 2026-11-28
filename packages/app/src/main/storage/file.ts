@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { mkdir, open, readFile, realpath, rename, rm } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, parse, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import lockfile from "proper-lockfile";
 import { retryWindowsFileOperation } from "@loom/core/fs";
@@ -19,9 +19,16 @@ export function decodeJson(text: string): unknown {
 	try { return JSON.parse(text); } catch { throw new Error("Invalid JSON storage file"); }
 }
 
+/** Windows `mkdir` of a drive root (`D:\`) throws EPERM even though that root already exists. */
+async function ensureDirectory(directory: string): Promise<void> {
+	const canonical = resolve(directory);
+	if (canonical === parse(canonical).root) return;
+	await mkdir(directory, { recursive: true, mode: 0o700 });
+}
+
 /** Replace, never unlink the destination first; temporary files contain only the supplied safe payload. */
 export async function atomicWrite(path: string, contents: string | Uint8Array, beforeCommit: () => void = () => {}, temporaryStem = basename(path)): Promise<void> {
-	await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+	await ensureDirectory(dirname(path));
 	const temporary = join(dirname(path), `.${temporaryStem}.${randomUUID()}.tmp`);
 	try {
 		const file = await open(temporary, "wx", 0o600);
@@ -62,7 +69,7 @@ export function withFileLock<T>(path: string, operation: (check: () => void) => 
 /** Cross-instance/process read-modify-write lock, with heartbeat during OAuth refresh. */
 async function acquireFileLock<T>(path: string, operation: (check: () => void) => Promise<T>, options: StorageOptions = {}): Promise<T> {
 	options.signal?.throwIfAborted();
-	await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+	await ensureDirectory(dirname(path));
 	// Canonicalize directory aliases so two clients cannot acquire different locks for the same file.
 	const canonical = join(await realpath(dirname(resolve(path))), basename(path));
 	let compromised: Error | undefined;

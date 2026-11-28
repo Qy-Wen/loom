@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,7 +12,7 @@ import { planPull, resolvePull, SyncBaselines, type PullPlan } from "../src/main
 import { installPull, recoverPull } from "../src/main/cloud-backup/pull-install.ts";
 import { CloudConfigStore } from "../src/main/cloud-backup/config.ts";
 import { CloudBackupController } from "../src/main/cloud-backup/controller.ts";
-import type { CloudPullChoice } from "../src/shared/cloud-backup.ts";
+import { libraryFolderBusyError, type CloudPullChoice } from "../src/shared/cloud-backup.ts";
 import { MemoryStore } from "./fixtures/cloud-store.ts";
 import { testChatCipher } from "./fixtures/chat-storage-cipher.ts";
 
@@ -59,6 +60,23 @@ test("three-way pull distinguishes edits, additions and grouped metadata conflic
 		assert.equal(unknown.preview.firstSync, true); assert.equal(unknown.preview.changes.find((change) => change.path === "local.txt")?.conflict, true);
 		assert.equal(unknown.preview.changes.find((change) => change.path === "new-local.txt")?.conflict, true); assert.equal(unknown.preview.changes.find((change) => change.path === "new-remote.txt")?.choice, "remote");
 	} finally { await f.close(); }
+});
+
+test("an open Windows folder blocks library replacement with a clear error and leaves the library in place", async () => {
+	if (process.platform !== "win32") return;
+	const f = await setup();
+	const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { cwd: f.local, stdio: "ignore" });
+	try {
+		await put(f.remote, "remote.txt", "remote edit"); await f.publish();
+		const { snapshot, plan } = await f.preview();
+		await assert.rejects(installPull(snapshot, plan, allChoices(plan, "remote"), f.store, signal(), () => {}), { message: libraryFolderBusyError(snapshot.root) });
+		assert.equal(await readFile(join(f.local, "remote.txt"), "utf8"), "base");
+		assert.ok(!(await readdir(f.parent)).some((name) => name.startsWith(".loom-pull-")));
+	} finally {
+		child.kill();
+		await new Promise((resolve) => child.once("exit", resolve));
+		await f.close();
+	}
 });
 
 test("pull updates the same folder, downloads changed bytes only and retains private settings and chosen local changes", async () => {

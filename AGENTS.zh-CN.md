@@ -6,3 +6,4 @@
 4、写代码时同时考虑 macOS 和 Windows。
 5、提交信息遵循既有格式：`type(scope): summary`，例如 `fix(chat): polish tool call headers`。无需指定范围时可省略 `(scope)`。
 6、全量 e2e 测试耗时很长，非必要不要跑全量，只运行与所修改文件相关的 e2e 测试即可。在 macOS 的 Cursor 中运行 e2e 测试时需关闭沙箱，否则 Electron 会崩溃。
+7、面向用户的文案要同时考虑中文和英文，并跟随界面语言切换，不要只写一种语言。

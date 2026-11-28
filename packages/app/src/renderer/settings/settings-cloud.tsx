@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { CLOUD_PROVIDER_IDS, defaultCloudConfig, type CloudBackupView, type CloudConfigDraft, type CloudJob, type CloudLibrary, type CloudPreview, type CloudProviderId } from "../../shared/cloud-backup.ts";
+import { cloudErrorMessage } from "../../shared/cloud-error-text.ts";
 import { useLocale } from "../locale.tsx";
 import { CloudProviderFields } from "./settings-cloud-providers.tsx";
 import { TooltipText } from "../components/tooltip-text.tsx";
@@ -51,7 +52,7 @@ function ChangePreview({ preview }: { preview: CloudPreview }): React.JSX.Elemen
 }
 
 function JobProgress({ job, busy, onCancel, onOpen }: { job: CloudJob; busy: boolean; onCancel(): void; onOpen(): void }) {
-	const { t } = useLocale(); const text = t.settings.cloud;
+	const { t, language } = useLocale(); const text = t.settings.cloud;
 	const statusId = useId();
 	const showProgress = job.status === "running" && job.phase !== "conflicts" && job.totalFiles > 0;
 	const phase = job.operation === "delete" ? text.deleting : text.phases[job.phase];
@@ -61,13 +62,13 @@ function JobProgress({ job, busy, onCancel, onOpen }: { job: CloudJob; busy: boo
 		{job.operation === "backup" && job.uploadedBytes !== undefined && <span className="cloud-progress-amount">{text.uploaded}: {size(job.uploadedBytes)} · {text.skippedFiles(job.skippedFiles ?? 0)}</span>}
 		{job.status === "running" && job.rootPath && <code className="cloud-job-path">{job.rootPath}</code>}
 		{(job.status === "running" || job.status === "failed") && job.currentFile && <code className="cloud-job-path">{job.currentFile}</code>}
-		{job.error && <p role="alert" className="session-error">{job.error}</p>}
+		{job.error && <p role="alert" className="session-error">{cloudErrorMessage(language, job.error)}</p>}
 		{job.restoredPath && <div className="cloud-restored"><p>{text.restored}</p><code>{job.restoredPath}</code><button className="settings-button" type="button" disabled={busy} onClick={onOpen}><CloudGlyph kind="folder" />{text.openRestored}</button></div>}
 	</section>;
 }
 
 export function SettingsCloud(): React.JSX.Element {
-	const { t } = useLocale(); const text = t.settings.cloud;
+	const { t, language } = useLocale(); const text = t.settings.cloud;
 	const [view, setView] = useState<CloudBackupView | null>(null);
 	const [savedConfig, setSavedConfig] = useState<CloudConfigDraft | null>(null);
 	const [draft, setDraft] = useState<CloudConfigDraft | null>(null);
@@ -126,7 +127,7 @@ export function SettingsCloud(): React.JSX.Element {
 		await window.loom.openRestoredCloudBackup();
 	})} />;
 	return <div className="settings-form cloud-settings">
-		{error && <p role="alert" className="session-error">{error}</p>}
+		{error && <p role="alert" className="session-error">{cloudErrorMessage(language, error)}</p>}
 		{view && savedConfig && config ? <>
 			{enabled && <>
 				<section className="settings-slot cloud-panel cloud-local" aria-label={text.localLibrary}>
@@ -134,7 +135,7 @@ export function SettingsCloud(): React.JSX.Element {
 					{local ? <>
 						<div className="cloud-library-identity"><span className="cloud-icon-tile"><CloudGlyph kind="folder" /></span><div><strong>{local.libraryName}</strong><div className="cloud-root-path"><TooltipText text={local.rootPath} tooltip={local.rootPath} /></div></div></div>
 						<div className="cloud-backup-meta"><span>{text.lastBackup}</span>{local.lastBackupAt ? <time dateTime={local.lastBackupAt}>{new Date(local.lastBackupAt).toLocaleString()}</time> : <span>{text.neverBackedUp}</span>}</div>
-						{local.error && <p role="alert" className="session-error cloud-local-error">{local.error}</p>}
+						{local.error && <p role="alert" className="session-error cloud-local-error">{cloudErrorMessage(language, local.error)}</p>}
 						{(!view.hasCredentials || dirty) && <p className="cloud-notice">{dirty ? text.unsavedConfig : text.configureFirst}</p>}
 						<div className="settings-actions cloud-backup-actions">
 							<button type="button" disabled={disabled} onClick={() => void start("preview")}><CloudGlyph kind="scan" />{text.preview}</button>

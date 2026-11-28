@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { testChatCipher } from "./fixtures/chat-storage-cipher.ts";
+import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import fs from "node:fs";
 import fsPromises from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, parse } from "node:path";
 import { test, type TestContext } from "node:test";
-import { atomicWrite, JsonFile } from "../src/main/storage/file.ts";
+import { atomicWrite, JsonFile, withFileLock } from "../src/main/storage/file.ts";
 import { SerialQueue } from "../src/main/storage/serial-queue.ts";
 import { ModelSettingsStore } from "../src/main/models/model-settings-store.ts";
 import { GeneralSettingsStore } from "../src/main/settings/general-settings-store.ts";
@@ -154,6 +155,18 @@ test("sandbox updates use latest notice across instances and reject stale acknow
 	assert.equal((await a.pendingNotice())?.reason, "second");
 	await b.acknowledgeNotice(old!.id);
 	assert.equal((await a.pendingNotice())?.reason, "second");
+});
+
+test("storage on a Windows drive root does not try to create the drive", async () => {
+	if (process.platform !== "win32") return;
+	const path = join(parse(process.cwd()).root, `.loom-storage-${randomUUID()}.json`);
+	try {
+		await withFileLock(path, async () => { await atomicWrite(path, "ok"); });
+		assert.equal(await readFile(path, "utf8"), "ok");
+	} finally {
+		await rm(path, { force: true });
+		await rm(`${path}.lock`, { recursive: true, force: true });
+	}
 });
 
 test("atomic replacement preserves old contents on pre-commit failure and cleans temporary files", async (t) => {

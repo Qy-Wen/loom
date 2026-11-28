@@ -103,3 +103,8 @@ export interface CloudBackupView {
 	job?: CloudJob;
 	pull?: CloudPullPreview;
 }
+
+const LIBRARY_FOLDER_BUSY = "library-folder-busy:";
+/** Stable job error. The settings page translates it; the path is the library root that could not be replaced. */
+export function libraryFolderBusyError(root: string): string { return `${LIBRARY_FOLDER_BUSY}${root}`; }
+export function libraryFolderBusyPath(error: string): string | undefined { return error.startsWith(LIBRARY_FOLDER_BUSY) ? error.slice(LIBRARY_FOLDER_BUSY.length) : undefined; }

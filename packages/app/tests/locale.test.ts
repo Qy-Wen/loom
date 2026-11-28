@@ -9,6 +9,8 @@ describe("locale", () => {
 		assert.equal(zh.app.openFolder, "打开文件夹");
 		assert.equal(en.menu.reveal(uiPlatform("darwin")), "Show in Finder");
 		assert.equal(zh.menu.reveal(uiPlatform("win32")), "在资源管理器中显示");
+		assert.match(en.settings.cloud.libraryFolderBusy("D:\\notes"), /File Explorer/);
+		assert.match(zh.settings.cloud.libraryFolderBusy("D:\\notes"), /资源管理器/);
 		assert.equal(en.menu.moveToTrash(uiPlatform("Windows NT")), "Move to Recycle Bin");
 	});
 

@@ -8,11 +8,21 @@ import type { ObjectStore } from "./object-store.ts";
 import { mirrorRoot, readLibrary } from "./mirror.ts";
 import { hashFile, matchesFileHash, PERSISTENT_ROOTS, sameFileVersion, snapshotSourcesUnchanged, type FileStamp, type Progress, type Snapshot } from "./snapshot.ts";
 import { isMetadata, resolvePull, type PullPlan } from "./pull-plan.ts";
+import { libraryFolderBusyError } from "../../shared/cloud-backup.ts";
 
 const MARKER = ".loom/backup/pull-install.json";
 type Record = { format: 1; root: string; directory: string; transaction: string; libraryId: string; committed: boolean };
 export type PullInstallation = { changedContentPaths: ReadonlySet<string>; finish(): Promise<void>; rollback(): Promise<void> };
 const move = (source: string, target: string) => retryWindowsFileOperation(() => rename(source, target));
+/** Windows refuses to rename a directory while Explorer or another process has it, or a folder inside it, open. */
+async function replaceLibrary(root: string, target: string): Promise<void> {
+	try { await move(root, target); }
+	catch (error) {
+		const code = (error as NodeJS.ErrnoException).code;
+		if (process.platform === "win32" && (code === "EPERM" || code === "EACCES" || code === "EBUSY")) throw new Error(libraryFolderBusyError(root));
+		throw error;
+	}
+}
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 async function statIfPresent(path: string) {
 	try { return await lstat(path); }
@@ -154,7 +164,7 @@ export async function installPull(snapshot: Snapshot, plan: PullPlan, choices: u
 			if (!await snapshotSourcesUnchanged(snapshot, signal, true) || !await inventoryUnchanged(snapshot, staged, stamps, signal)) throw new Error("Local files changed during pull. Check again.");
 			await writeFile(join(staged, MARKER), JSON.stringify({ transaction: record.transaction }));
 			signal.throwIfAborted(); checkLock(); progress({ phase: "apply", currentFile: undefined });
-			await move(loc.root, join(directory, "old"));
+			await replaceLibrary(loc.root, join(directory, "old"));
 			try { await move(staged, loc.root); swapped = true; }
 			catch (error) { await move(join(directory, "old"), loc.root); throw error; }
 		} catch (error) {
