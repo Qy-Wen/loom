@@ -4,6 +4,15 @@
 
 ## [Unreleased]
 
+## [v0.2.2]
+
+- Format or unescape JSON while editing a text file.
+- Manage skills from their own Settings tab. Settings opens on General, and Agent sits above MCP.
+- A finished reply marks its session tab while you are looking at another session.
+- On macOS, the folder browser’s icon toolbar sits in the title row.
+- The button that expands a collapsed side panel matches the sidebar control.
+- On Windows, pulling a cloud backup works when the library is the root of a drive. Cloud backup errors follow the interface language.
+
 ## [v0.2.1]
 
 - Type / in chat to run a command or insert a skill. Each skill stays on its own line.
