@@ -25,6 +25,7 @@ export function SettingsPage({ onClose }: { onClose: () => void }): React.JSX.El
 	const [draft, setDraft] = useState<ModelSettingsDraft | null>();
 	const [mcp, setMcp] = useState<McpSettingsView | null>(null);
 	const [instructions, setInstructions] = useState<string | null>(null);
+	const [instructionsOpen, setInstructionsOpen] = useState(false);
 	const [sandboxEnabled, setSandboxEnabled] = useState<boolean | null>(null);
 	const [general, setGeneral] = useState<GeneralSettings | null>(null);
 	const [error, setError] = useState<string | null>(null);
@@ -38,6 +39,8 @@ export function SettingsPage({ onClose }: { onClose: () => void }): React.JSX.El
 	const generalDraft = useRef<GeneralSettings | null>(null);
 	const instructionTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	const pendingInstructions = useRef<string | undefined>(undefined);
+	const instructionsRoot = useRef<string | null>(null);
+	const pendingRoot = useRef<string | null>(null);
 	const closeOnBackdrop = useRef(false);
 	const closing = useRef(false);
 	// External tool updates must not overwrite text currently being edited.
@@ -66,7 +69,7 @@ export function SettingsPage({ onClose }: { onClose: () => void }): React.JSX.El
 			return false;
 		}
 		pendingInstructions.current = undefined;
-		const saved = await persist(() => window.loom.saveAgentInstructions(value));
+		const saved = await persist(() => window.loom.saveAgentInstructions(value, pendingRoot.current ?? undefined));
 		if (saved === undefined) {
 			if (pendingInstructions.current === undefined) pendingInstructions.current = value;
 			return false;
@@ -97,9 +100,10 @@ export function SettingsPage({ onClose }: { onClose: () => void }): React.JSX.El
 		let cancelled = false;
 		const load = async () => {
 			try {
-				const [models, mcpView, instructionsText, sandbox, generalView] = await Promise.all([
+				const [models, mcpView, instructionsText, sandbox, generalView, snapshot] = await Promise.all([
 					window.loom.getModelSettings(), window.loom.getMcpSettings(),
 					window.loom.getAgentInstructions(), window.loom.getAgentSandbox(), window.loom.getGeneralSettings(),
+					window.loom.getLibrarySnapshot(),
 				]);
 				if (cancelled) return;
 				savedModels.current = models;
@@ -113,6 +117,8 @@ export function SettingsPage({ onClose }: { onClose: () => void }): React.JSX.El
 					mcpIdentities.current = mcpView.servers.map((row) => row.id);
 					setMcp(mcpView);
 				} else setMcp((current) => current ? { ...current, status: mcpView.status } : mcpView);
+				instructionsRoot.current = snapshot.rootPath;
+				setInstructionsOpen(snapshot.rootPath !== null);
 				if (!dirtyInstructions.current) setInstructions(instructionsText);
 				setSandboxEnabled(sandbox);
 				generalDraft.current = generalView; setGeneral(generalView);
@@ -124,7 +130,14 @@ export function SettingsPage({ onClose }: { onClose: () => void }): React.JSX.El
 			}
 		};
 		void load();
-		const unsubscribe = window.loom.onSettingsChanged(() => { void queue.current.flush().then(load); });
+		const unsubscribe = window.loom.onSettingsChanged(() => {
+			void (async () => {
+				const snapshot = await window.loom.getLibrarySnapshot();
+				if (snapshot.rootPath !== instructionsRoot.current) await saveInstructions();
+				await queue.current.flush();
+				await load();
+			})();
+		});
 		return () => { cancelled = true; unsubscribe(); clearTimeout(instructionTimer.current); };
 	}, [commitLanguage]);
 
@@ -220,6 +233,7 @@ export function SettingsPage({ onClose }: { onClose: () => void }): React.JSX.El
 
 	function patchInstructions(value: string): void {
 		setInstructions(value); dirtyInstructions.current = true; pendingInstructions.current = value;
+		pendingRoot.current = instructionsRoot.current;
 		clearTimeout(instructionTimer.current);
 		instructionTimer.current = setTimeout(() => { void saveInstructions(); }, 500);
 	}
@@ -266,7 +280,7 @@ export function SettingsPage({ onClose }: { onClose: () => void }): React.JSX.El
 								{tab === "models" && <SettingsModelsPane draft={draft} onChange={patchModel} onCommit={commitModel} />}
 								{tab === "mcp" && (mcp ? <SettingsMcp view={mcp} onChange={patchMcp} onStatus={patchMcpStatus} onSave={commitMcp} onRemove={removeMcp} /> : <div className="empty">{t.common.loading}</div>)}
 								{tab === "skills" && <SettingsSkills />}
-								{tab === "agent" && (instructions !== null && sandboxEnabled !== null ? <SettingsAgent sandboxEnabled={sandboxEnabled} instructions={instructions} onSandboxChange={patchSandbox} onInstructionsChange={patchInstructions} /> : <div className="empty">{t.common.loading}</div>)}
+								{tab === "agent" && (instructions !== null && sandboxEnabled !== null ? <SettingsAgent sandboxEnabled={sandboxEnabled} instructions={instructions} instructionsDisabled={!instructionsOpen} onSandboxChange={patchSandbox} onInstructionsChange={patchInstructions} /> : <div className="empty">{t.common.loading}</div>)}
 							</div>
 							{tab === "mcp" && <div className="settings-actions settings-dialog-actions">
 								<button type="button" onClick={() => { mcpIdentities.current.push(undefined); mcpBaselines.current.push(emptyMcpServerDraft()); patchMcp([...mcpDraft.current, emptyMcpServerDraft()]); }}>{t.settings.addServer}</button>

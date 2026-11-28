@@ -13,7 +13,6 @@ export const LOOM_HOME_FILES = [
 	"last-library.json",
 	"general.json",
 	"agent-permission.json",
-	"AGENTS.md",
 	"agent-sandbox.json",
 	"mcp-service.json",
 	"cloud-backup.json",

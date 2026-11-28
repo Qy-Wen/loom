@@ -464,7 +464,7 @@ export interface LoomApi {
 	deleteSkill: (scope: SkillScope, id: string) => Promise<SkillsSettingsView>;
 	openSkillsFolder: (scope: SkillScope, targetPath?: string) => Promise<void>;
 	getAgentInstructions: () => Promise<string>;
-	saveAgentInstructions: (text: string) => Promise<string>;
+	saveAgentInstructions: (text: string, root?: string) => Promise<string>;
 	getGeneralSettings: () => Promise<GeneralSettings>;
 	saveGeneralSettings: (settings: Partial<GeneralSettings>) => Promise<GeneralSettings>;
 	getAgentSandbox: () => Promise<boolean>;

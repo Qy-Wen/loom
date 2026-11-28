@@ -30,13 +30,14 @@ describe("LibraryPaths", () => {
 	});
 
 	it("places every Loom-owned file under .loom", () => {
-		for (const path of [paths.metadataDb, paths.graphDb, paths.gradeLuts, paths.sessionsDb, paths.commandAllows, paths.skills, paths.memoryFile, paths.traces, paths.toolResults]) {
+		for (const path of [paths.metadataDb, paths.graphDb, paths.gradeLuts, paths.sessionsDb, paths.commandAllows, paths.skills, paths.memoryFile, paths.instructionsFile, paths.traces, paths.toolResults]) {
 			assert.equal(paths.isLoomPath(path), true, path);
 		}
 		assert.equal(paths.toRelativePath(paths.metadataDb), ".loom/metadata-db/metadata.db");
 		assert.equal(paths.toRelativePath(paths.graphDb), ".loom/graph-db/graph.db");
 		assert.equal(paths.toRelativePath(paths.sessionsDb), ".loom/agents/sessions/loom.sqlite");
 		assert.equal(paths.toRelativePath(paths.commandAllows), ".loom/agents/command-allows/command-allows.json");
+		assert.equal(paths.toRelativePath(paths.instructionsFile), ".loom/agents/instructions/AGENTS.md");
 		assert.equal(paths.toRelativePath(paths.skills), LibraryPaths.SKILLS_RELATIVE);
 	});
 });

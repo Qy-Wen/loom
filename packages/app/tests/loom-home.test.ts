@@ -15,8 +15,8 @@ test("migrateLoomHome moves settings and skills once and leaves an existing dest
 	const to = await mkdtemp(join(tmpdir(), "loom-home-to-"));
 	try {
 		await writeFile(join(from, "general.json"), "{\"language\":\"en\"}\n");
-		await writeFile(join(to, "AGENTS.md"), "kept\n");
-		await writeFile(join(from, "AGENTS.md"), "old\n");
+		await writeFile(join(to, "mcp.json"), "kept\n");
+		await writeFile(join(from, "mcp.json"), "old\n");
 		await mkdir(join(from, "skills", "brand-voice"), { recursive: true });
 		await writeFile(join(from, "skills", "brand-voice", "SKILL.md"), "skill\n");
 		await mkdir(join(from, "Cache"), { recursive: true });
@@ -26,8 +26,8 @@ test("migrateLoomHome moves settings and skills once and leaves an existing dest
 		assert.deepEqual([...moved].sort(), ["general.json", "skills"]);
 		assert.equal(await readFile(join(to, "general.json"), "utf8"), "{\"language\":\"en\"}\n");
 		assert.equal(await readFile(join(to, "skills", "brand-voice", "SKILL.md"), "utf8"), "skill\n");
-		assert.equal(await readFile(join(to, "AGENTS.md"), "utf8"), "kept\n");
-		assert.equal(await readFile(join(from, "AGENTS.md"), "utf8"), "old\n");
+		assert.equal(await readFile(join(to, "mcp.json"), "utf8"), "kept\n");
+		assert.equal(await readFile(join(from, "mcp.json"), "utf8"), "old\n");
 		assert.equal(await readFile(join(from, "Cache", "cache.bin"), "utf8"), "cache");
 		assert.deepEqual(await migrateLoomHome(from, to), []);
 		assert.deepEqual(await migrateLoomHome(to, to), []);

@@ -33,6 +33,7 @@ export class LibraryPaths {
 	readonly skills: string;
 	readonly memoryDir: string;
 	readonly memoryFile: string;
+	readonly instructionsFile: string;
 	readonly traces: string;
 	readonly toolResults: string;
 
@@ -49,6 +50,7 @@ export class LibraryPaths {
 		this.skills = resolve(this.root, ...LibraryPaths.SKILLS_RELATIVE.split("/"));
 		this.memoryDir = resolve(this.agents, "memory");
 		this.memoryFile = resolve(this.memoryDir, "MEMORY.md");
+		this.instructionsFile = resolve(this.agents, "instructions", "AGENTS.md");
 		this.traces = resolve(this.agents, "traces");
 		this.toolResults = resolve(this.agents, "tool-results");
 	}

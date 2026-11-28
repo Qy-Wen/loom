@@ -4,6 +4,7 @@ import { SettingsInstructions } from "./settings-instructions.tsx";
 interface SettingsAgentProps {
 	sandboxEnabled: boolean;
 	instructions: string;
+	instructionsDisabled?: boolean;
 	onSandboxChange: (enabled: boolean) => void;
 	onInstructionsChange: (value: string) => void;
 }
@@ -11,6 +12,7 @@ interface SettingsAgentProps {
 export function SettingsAgent({
 	sandboxEnabled,
 	instructions,
+	instructionsDisabled = false,
 	onSandboxChange,
 	onInstructionsChange,
 }: SettingsAgentProps): React.JSX.Element {
@@ -37,7 +39,7 @@ export function SettingsAgent({
 			<div className="settings-agent-instructions">
 				<span className="settings-slot-title">{t.settings.instructions}</span>
 				<p className="settings-agent-note">{t.settings.instructionsNote}</p>
-				<SettingsInstructions value={instructions} onChange={onInstructionsChange} />
+				<SettingsInstructions value={instructions} disabled={instructionsDisabled} onChange={onInstructionsChange} />
 			</div>
 		</div>
 	);

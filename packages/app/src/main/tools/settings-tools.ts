@@ -302,7 +302,7 @@ export function createSettingsTools(host: SettingsToolHost): LoomTool[] {
 				"Chat apiKey/clearApiKey are write-only and use encrypted storage; clearing preserves OAuth and cannot clear environmental keys. No interactive OAuth or conversation-model changes. Existing conversations keep their choices. " +
 				"models accepts embedding, rerank, vlm, and audio. " +
 				"apiKey replaces the stored key and stays in this chat; clearApiKey removes it. " +
-				"sandbox and instructions match Settings → Agent. Instructions apply on the next message, not this one. " +
+				"sandbox and instructions match Settings → Agent. Instructions belong to the open library and apply on the next message, not this one. " +
 				"mcp.upsert adds or updates a server by id (stdio needs command; http needs url). mcp.remove deletes by id. Enabled servers reconnect. " +
 				"Changing the embedding, VLM, or audio model leaves previous write-ups unused until those files are indexed again. " +
 				"The built-in Agent asks before this runs in Basic and Standard. External clients manage their own approvals.",

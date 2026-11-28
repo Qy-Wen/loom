@@ -1125,12 +1125,10 @@ function registerIpc(): void {
 		if (!agentInstructions) throw new Error("Settings store not started");
 		return agentInstructions.load();
 	});
-	ipcMain.handle(IPC.saveAgentInstructions, async (_event, text: unknown) => settingsWrites.run(async () => {
+	ipcMain.handle(IPC.saveAgentInstructions, async (_event, text: unknown, root: unknown) => settingsWrites.run(async () => {
 		if (!agentInstructions) throw new Error("Settings store not started");
 		if (typeof text !== "string") throw new Error("Instructions must be text.");
-		const saved = await agentInstructions.save(text);
-		await requireChat().setInstructions(saved);
-		return saved;
+		return saveAgentInstructions(text, typeof root === "string" ? root : undefined);
 	}));
 	ipcMain.handle(IPC.getGeneralSettings, async () => {
 		if (!generalSettings) throw new Error("Settings store not started");
@@ -1385,7 +1383,6 @@ app
 		commandAllows = new CommandAllowStore();
 		requireChat().setPermissionLevel(await agentPermission.load());
 		agentInstructions = new AgentInstructionsStore(configFile("AGENTS.md"));
-		await requireChat().setInstructions(await agentInstructions.load());
 		agentSandbox = new AgentSandboxStore(configFile("agent-sandbox.json"));
 		setProcessSandboxFailureHandler(async (reason) => {
 			const store = agentSandbox!;
@@ -1589,11 +1586,13 @@ async function applyOpenedLibrary(rootPath: string | undefined, beforeOpen?: (ro
 		const snapshot = await localCore.openLibrary(rootPath, changedContentPaths ?? undefined);
 		await cloudBackup?.openLibrary(snapshot.rootPath);
 		if (snapshot.rootPath) {
+			await bindAgentInstructions(snapshot.rootPath);
 			requireChat().setSystemPrompt(systemPromptForLibrary(snapshot.rootPath));
 			await requireChat().openLibrary(snapshot.rootPath);
 			await lastLibrary?.remember(snapshot.rootPath);
 			await bindCommandAllows(snapshot.rootPath);
 		} else {
+			await bindAgentInstructions(null);
 			await bindCommandAllows(null);
 		}
 		setUiSelection(null);
@@ -1601,6 +1600,7 @@ async function applyOpenedLibrary(rootPath: string | undefined, beforeOpen?: (ro
 	} catch (error) {
 		appLog(`Failed to open library: ${logErrorText(error)}`);
 		await requireChat().close();
+		await bindAgentInstructions(null);
 		await bindCommandAllows(null);
 		throw error;
 	} finally {
@@ -1727,6 +1727,21 @@ async function reconnectMcp(
 	if (previous) await previous.close();
 }
 
+async function bindAgentInstructions(root: string | null): Promise<void> {
+	if (!agentInstructions) return;
+	const text = await agentInstructions.bind(root);
+	await requireChat().setInstructions(text);
+	notifySettingsChanged();
+}
+
+async function saveAgentInstructions(text: string, root?: string): Promise<string> {
+	if (!agentInstructions) throw new Error("Settings store not started");
+	const target = root ?? agentInstructions.currentRoot;
+	const saved = await agentInstructions.save(text, target);
+	if (target === agentInstructions.currentRoot) await requireChat().setInstructions(saved);
+	return saved;
+}
+
 async function bindCommandAllows(root: string | null): Promise<void> {
 	if (!commandAllows) return;
 	const view = await commandAllows.bind(root);
@@ -1789,9 +1804,8 @@ async function applySettingsPatch(patch: SettingsPatch): Promise<{ notes: string
 			notes.push(patch.sandbox ? "Process sandbox is on. The next command uses it." : "Process sandbox is off. The next command runs directly.");
 		}
 		if (patch.instructions !== undefined) {
-			const saved = await agentInstructions.save(patch.instructions);
-			await requireChat().setInstructions(saved);
-			notes.push("Instructions saved. This reply keeps the text it started with. The next message appends the new text.");
+			await saveAgentInstructions(patch.instructions);
+			notes.push("Instructions saved for this library. This reply keeps the text it started with. The next message appends the new text.");
 		}
 		if (patch.mcp) {
 			const configs = await mcpSettings.update((current) => mergeMcpServers(current, patch.mcp!));

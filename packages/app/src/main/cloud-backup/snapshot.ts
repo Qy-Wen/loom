@@ -13,7 +13,7 @@ export type Snapshot = { root: string; sourceRoot: string; temporary: string; li
 export type Progress = (patch: Partial<CloudJob>) => void;
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const RESTORE_MARKER = ".loom/backup/restore.json";
-export const PERSISTENT_ROOTS = [".loom/metadata-db", ".loom/graph-db", ".loom/grades", ".loom/agents/sessions", ".loom/agents/skills", ".loom/agents/memory", ".loom/agents/tool-results", ".loom/backup/identity.json"];
+export const PERSISTENT_ROOTS = [".loom/metadata-db", ".loom/graph-db", ".loom/grades", ".loom/agents/sessions", ".loom/agents/skills", ".loom/agents/memory", ".loom/agents/instructions", ".loom/agents/tool-results", ".loom/backup/identity.json"];
 
 export function included(path: string): boolean {
 	if (path.split("/").at(-1) === ".DS_Store" || isAssetTemporaryFile(path)) return false;
