@@ -67,11 +67,14 @@ export function HistoryMessageEditor({ text, assets, model, busy, error, onCance
 					}}
 					onKeyDown={(event) => {
 						if (isImeComposing(event.nativeEvent)) return;
-						if (event.key === "Escape") { event.preventDefault(); if (!busy) onCancel(); }
-						if (event.key === "Enter" && !event.shiftKey) {
-							event.preventDefault();
-							event.currentTarget.closest("form")?.requestSubmit();
+						if (event.key === "Escape") { event.preventDefault(); if (!busy) onCancel(); return; }
+						if (event.key !== "Enter" || event.shiftKey) return;
+						event.preventDefault();
+						if (!event.altKey && (event.ctrlKey || event.metaKey)) {
+							event.currentTarget.ownerDocument.execCommand("insertLineBreak");
+							return;
 						}
+						if (!event.repeat) event.currentTarget.closest("form")?.requestSubmit();
 					}}
 				/>}
 				controls={<>

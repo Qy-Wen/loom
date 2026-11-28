@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- Press Ctrl+Enter or Command+Enter to add a line while editing an earlier chat message.
+
 ## [v0.2.2]
 
 - Format or unescape JSON while editing a text file.

@@ -4,6 +4,8 @@
 
 ## [Unreleased]
 
+- 编辑较早的聊天消息时，按 Ctrl+Enter 或 Command+Enter 可以换行。
+
 ## [v0.2.2]
 
 - 编辑文本时可格式化 JSON，或去除 JSON 转义。
