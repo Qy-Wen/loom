@@ -304,7 +304,6 @@
 	list-style: none;
 	overflow-y: auto;
 	overscroll-behavior: contain;
-	scrollbar-width: thin;
 }
 
 .session-archived-empty {
@@ -354,6 +353,13 @@
 	min-height: 0;
 	overflow: hidden;
 	padding: 0 var(--lm-panel-scroll-inset) 0 18px;
+}
+
+/* The left inset stays on this box so the composer lines up with the transcript.
+   The scrollport has to cover it, or the wheel does nothing in that gutter. */
+.agent-chat .agui-chat-viewport {
+	margin-inline-start: -18px;
+	padding-inline-start: 18px;
 }
 
 .session-chat-shell {

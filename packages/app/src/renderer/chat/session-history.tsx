@@ -77,7 +77,7 @@ export function SessionHistory({ sessions, busy, titleOf, onOpen, onDelete }: {
 				value={query}
 				onChange={(event) => setQuery(event.target.value)}
 			/>
-			{matches.length > 0 ? <ul className="session-archived-list">
+			{matches.length > 0 ? <ul className="session-archived-list thin-scroll">
 				{matches.map((session) => {
 					const title = titleOf(session);
 					return <li key={session.id} className="session-archived-row">
