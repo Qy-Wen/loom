@@ -20,6 +20,7 @@ import type {
 import type { ProcessSandboxNotice } from "../shared/agent-sandbox.ts";
 import type { AgentEndpoint } from "../shared/ipc.ts";
 import { isCanvasFile } from "../shared/canvas.ts";
+import { isMarkdownFile } from "../shared/markdown-file.ts";
 import { useLocale } from "./locale.tsx";
 import { useConfirmation } from "./components/confirm-dialog.tsx";
 import { usePasteConflicts } from "./library/use-paste-conflicts.ts";
@@ -363,7 +364,11 @@ export function App(): React.JSX.Element {
 		[library.assets, previewAssetId],
 	);
 	const gradeVisible = workbenchView === "library" && grading && (!iconMode || previewAsset !== null);
+	const openFile = iconMode ? previewAsset : viewedAsset;
+	const outlineFile = openFile && canvasIds.has(openFile.assetId) ? canvasPreview : openFile;
+	const outlineVisible = workbenchView === "library" && !!outlineFile && isMarkdownFile(outlineFile.filename);
 	const [gradeHost, setGradeHost] = useState<HTMLDivElement | null>(null);
+	const [outlineHost, setOutlineHost] = useState<HTMLDivElement | null>(null);
 	// The chat keeps stable callbacks while navigation uses the current workbench state.
 	const chatNavigation = useRef({ selectAsset, openFolderReference });
 	useLayoutEffect(() => {
@@ -389,8 +394,12 @@ export function App(): React.JSX.Element {
 			onCreateRelation={createRelation} onRemoveRelation={removeRelation}
 		/> },
 		{ id: "grade", visible: gradeVisible, title: t.grade.panel, firstOpen: { place: { mode: "dock" }, join: ["details", "agent"] }, render: () => <div className="grade-panel-host" ref={setGradeHost} /> },
+		{ id: "outline", visible: outlineVisible, title: t.preview.outline, firstOpen: { place: { mode: "dock" }, join: ["details", "agent"] }, render: () => <div className="markdown-outline-host" ref={setOutlineHost} /> },
 	];
 	const panels = usePanelLayout(shellRef, panelViews);
+	useEffect(() => {
+		if (outlineVisible) panels.focus("outline");
+	}, [outlineVisible]);
 	useEffect(() => {
 		setGradingAssetId((current) => current === viewedAsset?.assetId ? current : null);
 	}, [viewedAsset?.assetId]);
@@ -1579,6 +1588,7 @@ export function App(): React.JSX.Element {
 				onOpenAsset={openReference}
 				registerMarkdown={navigation.registerMarkdown}
 				gradeHost={gradeHost}
+				outlineHost={outlineHost}
 				grading={grading && asset.assetId === viewedAssetId}
 				actions={(
 					<PreviewActions
@@ -1611,6 +1621,7 @@ export function App(): React.JSX.Element {
 				</Suspense>
 				{canvasPreview && <PreviewOverlay asset={canvasPreview} onClose={() => setCanvasPreviewId(null)}>
 					<AssetPreview key={canvasPreview.assetId} asset={canvasPreview} assets={library.assets}
+						outlineHost={outlineHost}
 						favorite={library.favoriteAssetIds.includes(canvasPreview.assetId)} onToggleFavorite={() => void togglePreviewFavorite(canvasPreview)} />
 				</PreviewOverlay>}
 			</div>

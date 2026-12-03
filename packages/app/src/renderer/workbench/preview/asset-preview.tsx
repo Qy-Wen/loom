@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import type { Asset } from "@loom/core";
 import { isHtmlFile, isPlainTextFile } from "../../../shared/text-file.ts";
+import { isMarkdownFile } from "../../../shared/markdown-file.ts";
 import { useLocale } from "../../locale.tsx";
 import { assetPreviewUrl, extensionOf } from "../../assets/asset-utils.ts";
 import { isGradeableImage, isGradeableVideo } from "@loom/core/grade";
@@ -58,6 +59,7 @@ export function AssetPreview({
 	onOpenAsset,
 	registerMarkdown,
 	gradeHost = null,
+	outlineHost = null,
 	grading = false,
 	actions = null,
 }: {
@@ -70,6 +72,7 @@ export function AssetPreview({
 	onOpenAsset?: (assetId: string, heading?: string) => void;
 	registerMarkdown?: RegisterMarkdownHistory;
 	gradeHost?: HTMLElement | null;
+	outlineHost?: HTMLElement | null;
 	grading?: boolean;
 	actions?: ReactNode;
 }): React.JSX.Element {
@@ -123,11 +126,11 @@ export function AssetPreview({
 	if (extension === ".pdf") {
 		return <iframe className="pdf-preview" src={url} title={t.preview.title(asset.filename)} />;
 	}
-	if (extension === ".md") {
+	if (isMarkdownFile(asset.filename)) {
 		return (
 			<Suspense fallback={<div className="preview-loading" role="status">{t.preview.loadingText}</div>}>
 				<MarkdownEditor key={asset.assetId} asset={asset} assets={assets} favorite={favorite} onToggleFavorite={onToggleFavorite}
-					onOpenAsset={onOpenAsset} registerMarkdown={registerMarkdown} />
+					onOpenAsset={onOpenAsset} registerMarkdown={registerMarkdown} outlineHost={outlineHost} />
 			</Suspense>
 		);
 	}

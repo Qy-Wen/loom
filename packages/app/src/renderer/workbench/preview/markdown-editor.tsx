@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import type { Text } from "@codemirror/state";
 import type { Asset } from "@loom/core";
 import { markdownAccess } from "../../../shared/markdown-file.ts";
 import { LibraryFileSearch } from "../../components/library-file-search.tsx";
@@ -8,6 +10,7 @@ import type { RegisterMarkdownHistory } from "../asset-history.ts";
 import { DocumentModeButton } from "./document-mode-button.tsx";
 import { FavoriteButton } from "./favorite-button.tsx";
 import { markdownFindIconPath } from "./markdown-find.ts";
+import { MarkdownOutline } from "./markdown-outline.tsx";
 import { TextFileSave, type TextFiles } from "./text-file-save.ts";
 
 const files: TextFiles = {
@@ -19,13 +22,14 @@ const files: TextFiles = {
 const sessions = new Map<string, TextFileSave>();
 
 /** One text, save session and CodeMirror view for live editing, reading and source editing. */
-export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOpenAsset, registerMarkdown }: {
+export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOpenAsset, registerMarkdown, outlineHost }: {
 	asset: Asset;
 	assets: Asset[];
 	favorite: boolean;
 	onToggleFavorite: () => void;
 	onOpenAsset?: (assetId: string, heading?: string) => void;
 	registerMarkdown?: RegisterMarkdownHistory;
+	outlineHost: HTMLElement | null;
 }): React.JSX.Element {
 	const { assetId, filename, modifiedAt, relativePath } = asset;
 	const { t } = useLocale();
@@ -37,6 +41,7 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 	const [reading, setReading] = useState(false);
 	const [source, setSource] = useState(false);
 	const [findOpen, setFindOpen] = useState(false);
+	const [outlineDocument, setOutlineDocument] = useState<Text | null>(null);
 	const [, rerender] = useState(0);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const hostRef = useRef<HTMLDivElement>(null);
@@ -89,6 +94,7 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 		setFindOpen(false);
 		const editor = createMarkdownEditor(host, findHost, save.text, {
 			onChange: (text) => save.edit(text),
+			onDocumentChange: setOutlineDocument,
 			onBlur: () => { void save.flush().catch(() => undefined); },
 			onSave: () => { void save.flush().catch(() => undefined); },
 			onFindOpenChange: setFindOpen,
@@ -119,6 +125,7 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 		}, modeRef.current);
 		editorRef.current = editor;
 		const { view } = editor;
+		setOutlineDocument(view.state.doc);
 		let scroll = view.scrollSnapshot();
 		const rememberScroll = () => { scroll = view.scrollSnapshot(); };
 		if (registerMarkdown) view.scrollDOM.addEventListener("scroll", rememberScroll, { passive: true });
@@ -172,11 +179,15 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 		return () => window.removeEventListener("keydown", find, true);
 	}, []);
 
-	if (failure) return <div className="preview-placeholder"><strong>{filename}</strong><span>{failure}</span></div>;
+	if (failure) return <>
+		<div className="preview-placeholder"><strong>{filename}</strong><span>{failure}</span></div>
+		{outlineHost && createPortal(<p className="markdown-outline-message">{t.preview.outlineUnavailable}</p>, outlineHost)}
+	</>;
 	if (!save) return <div className="preview-loading">{t.preview.loadingMarkdown}</div>;
 	const flush = () => { void save.flush().catch(() => undefined); };
 	const toggleReading = () => { flush(); setSource(false); setReading(mode !== "read"); };
 	const toggleLabel = mode === "read" ? t.preview.editMode : t.preview.readingMode;
+	const view = editorRef.current?.view;
 	return <>
 		<div className="markdown-workbench" ref={rootRef}>
 			<div className="document-toolbar" role="toolbar" aria-label={t.preview.markdownView}>
@@ -219,6 +230,7 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 				</div>}
 			</div>
 		</div>
+		{outlineHost && view && outlineDocument && createPortal(<MarkdownOutline view={view} doc={outlineDocument} />, outlineHost)}
 		{pickReference && <LibraryFileSearch assets={assets} title={t.preview.insertCommands.asset}
 			onClose={(file) => {
 				setPickReference(null);

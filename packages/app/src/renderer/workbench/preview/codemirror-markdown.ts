@@ -3,7 +3,7 @@ import { defaultKeymap, history, historyKeymap, indentWithTab, isolateHistory, r
 import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { openSearchPanel, search, searchKeymap, searchPanelOpen } from "@codemirror/search";
-import { Annotation, Compartment, EditorState, type Extension } from "@codemirror/state";
+import { Annotation, Compartment, EditorState, type Extension, type Text } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, panels } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type { Asset } from "@loom/core";
@@ -29,6 +29,7 @@ const replaceText = Annotation.define<boolean>();
 export interface MarkdownEditorEvents {
 	/** The text changed because of the user, not because the owner replaced it. */
 	onChange(text: string): void;
+	onDocumentChange(doc: Text): void;
 	onBlur(): void;
 	onSave(): void;
 	onFindOpenChange(open: boolean): void;
@@ -199,6 +200,7 @@ export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLEle
 		]),
 		EditorView.updateListener.of((update) => {
 			if (update.docChanged && !replacing) events.onChange(update.state.doc.toString());
+			if (update.docChanged) events.onDocumentChange(update.state.doc);
 			const findOpen = searchPanelOpen(update.state);
 			if (findOpen !== searchPanelOpen(update.startState)) events.onFindOpenChange(findOpen);
 		}),

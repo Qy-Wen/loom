@@ -99,6 +99,7 @@ body.resizing-panel, body.resizing-rows { user-select: none; }
 
 .panel-tabs { position: relative; display: flex; flex: 0 0 var(--lm-size-2xl); gap: var(--lm-space-1); align-items: stretch; padding: var(--lm-space-2) var(--lm-space-4) 0; border-bottom: 1px solid var(--lm-border-subtle); cursor: grab; user-select: none; touch-action: none; }
 .panel-tabs button { position: relative; padding: 0 var(--lm-space-5); border: 0; background: transparent; color: var(--lm-text-muted); font-size: var(--lm-text-size-sm); cursor: pointer; }
+.panel-tabs button:focus-visible { outline: 2px solid var(--lm-focus-ring); outline-offset: -2px; border-radius: var(--lm-radius-sm); }
 .panel-tabs button.active { color: var(--lm-text-primary); font-weight: var(--lm-weight-semibold); }
 .panel-tabs button.active::after { position: absolute; right: 8px; bottom: 0; left: 8px; height: 2px; background: var(--lm-surface-inverse); content: ""; }
 .panel-tabs.reordering, .panel-tabs.reordering button { cursor: grabbing; }

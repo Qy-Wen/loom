@@ -248,6 +248,26 @@ export function markdownHeadingKey(source: string): string {
 	return headingTokenKey(markdown.parseInline(source, {})[0]);
 }
 
+export interface MarkdownHeading {
+	line: number;
+	level: number;
+	label: string;
+}
+
+/** The body headings, with original line numbers so duplicate labels have distinct destinations. */
+export function markdownHeadings(source: string): MarkdownHeading[] {
+	const body = source.replace(/^\uFEFF?---[ \t]*\r?\n(?:[\s\S]*?\n)??---[ \t]*(?:\r?\n|$)/, (block) => block.replace(/[^\n]/g, ""));
+	const tokens = markdown.parse(body, { fromRelativePath: "", assets: [] });
+	return tokens.flatMap((token, index) => {
+		if (token.type !== "heading_open" || !token.map) return [];
+		const label = (tokens[index + 1]?.children ?? []).map((child) => {
+			if (/^(text|code_inline|image|math_inline|math_inline_double)$/.test(child.type)) return child.content;
+			return child.type === "softbreak" || child.type === "hardbreak" ? " " : "";
+		}).join("").trim();
+		return [{ line: token.map[0] + 1, level: Number(token.tag[1]), label }];
+	});
+}
+
 /** One line of Markdown without the paragraph around it: the content of a table cell. */
 export function renderInlineMarkdown(source: string, context?: MarkdownRenderContext): string {
 	return markdown.renderInline(source, context ? { ...context, compactEmbeds: true } : {});

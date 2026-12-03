@@ -31,7 +31,8 @@ function PanelSlotView({ slot, layout, panels }: { slot: PanelSlot; layout: Layo
 			}}>
 				{layout.visibleTabs(slot).map((id) => <button key={id} type="button" data-tab={id}
 					className={`${active === id ? "active" : ""}${layout.tabReorder?.id === id ? " dragging" : ""}`}
-					onPointerDown={(event) => layout.beginTabDrag(id, event)}>{byId.get(id)?.title}</button>)}
+					onPointerDown={(event) => layout.beginTabDrag(id, event)}
+					onClick={(event) => { if (event.detail === 0) layout.focus(id); }}>{byId.get(id)?.title}</button>)}
 				{layout.tabReorder?.slotId === slot.id && layout.tabReorder.insertX != null && <span className="panel-tab-insert" style={{ left: layout.tabReorder.insertX }} />}
 			</div>}
 			{slot.tabs.map((id) => {
