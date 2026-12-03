@@ -17,6 +17,7 @@ import { markdownFormatPlans } from "./markdown-format.ts";
 import { markdownInlineSelection } from "./markdown-inline-selection.ts";
 import { markdownInsert, openMarkdownInsert } from "./markdown-insert.ts";
 import { markdownFileDrop, type MarkdownDropHost } from "./markdown-file-drop.ts";
+import { markdownSectionFolding } from "./markdown-section-fold.ts";
 import { editingEmbed, embedUnderPointer, revealEmbedSource } from "./live-embed.ts";
 import { isImeComposing } from "../../components/ime-composition.ts";
 import type { EditorClipboardAction, MarkdownContextAction, MarkdownContextState } from "../../../shared/ipc.ts";
@@ -45,6 +46,7 @@ export interface MarkdownEditorLabels {
 	moveColumn: string;
 	codeCopy: { label: string; copied: string; failed: string };
 	searchPhrases: Record<string, string>;
+	sectionPhrases: Messages["preview"]["sectionPhrases"];
 	find: MarkdownFindLabels;
 	insertCommands: Messages["preview"]["insertCommands"];
 }
@@ -162,6 +164,7 @@ export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLEle
 		drawSelection({ drawRangeCursor: false }),
 		EditorView.lineWrapping,
 		markdown({ base: markdownLanguage }),
+		markdownSectionFolding,
 		syntaxHighlighting(highlight),
 		initialLiveLibrary(library),
 		liveHandlers({ openAsset: events.onOpenAsset } satisfies LiveHandlers),
@@ -185,6 +188,7 @@ export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLEle
 		markdownFileDrop(host),
 		EditorState.phrases.of({
 			...labels.searchPhrases,
+			...labels.sectionPhrases,
 			"Copy code": labels.codeCopy.label,
 			"Copied": labels.codeCopy.copied,
 			"Copy failed": labels.codeCopy.failed,

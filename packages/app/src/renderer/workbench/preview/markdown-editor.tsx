@@ -107,6 +107,7 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 			moveRow: t.preview.tableMoveRow, moveColumn: t.preview.tableMoveColumn,
 			codeCopy: { label: t.common.copyCode, copied: t.common.copied, failed: t.common.copyFailed },
 			searchPhrases: t.preview.searchPhrases,
+			sectionPhrases: t.preview.sectionPhrases,
 			find: t.find,
 			insertCommands: t.preview.insertCommands,
 		}, {

@@ -480,10 +480,13 @@ export function liveDecorations(state: EditorState, from = 0, to = state.doc.len
 			}
 			const heading = HEADINGS[node.name];
 			if (heading) {
-				for (let at = node.from; at <= node.to; ) {
+				const info = editorHeading(state, node)!;
+				const first = state.doc.lineAt(node.from).from;
+				const attributes: Record<string, string> = { role: "heading", "aria-level": String(info.level), "data-heading": info.key };
+				if (info.label) attributes["aria-label"] = info.label;
+				for (let at = first; at <= node.to; ) {
 					const text = state.doc.lineAt(at);
-					const info = editorHeading(state, node)!;
-					found.push(Decoration.line({ class: heading, attributes: { role: "heading", "aria-level": String(info.level), "data-heading": info.key } }).range(text.from));
+					found.push(Decoration.line({ class: heading, attributes: at === first ? attributes : undefined }).range(text.from));
 					if (text.length) found.push(styledBlockText.range(text.from, text.to));
 					at = text.to + 1;
 				}

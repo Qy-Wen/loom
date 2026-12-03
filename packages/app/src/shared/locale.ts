@@ -301,6 +301,9 @@ export const messages = defineLocale(
 				table: "Table", code: "Code block", divider: "Divider", formula: "Formula",
 				diagram: "Mermaid diagram", asset: "Link to a library file",
 			},
+			sectionPhrases: {
+				"Section contents": "Section contents", "Section contents of $": "Section contents of $",
+			},
 			searchPhrases: {
 				"Find": "Find", "Replace": "Replace", "next": "next", "previous": "previous", "all": "all",
 				"match case": "Match case", "regexp": "Regex", "by word": "Whole word", "replace": "replace", "replace all": "replace all", "close": "close",
@@ -1208,6 +1211,9 @@ export const messages = defineLocale(
 				bullet: "无序列表", ordered: "有序列表", task: "任务列表", quote: "引用",
 				table: "表格", code: "代码块", divider: "分隔线", formula: "公式",
 				diagram: "Mermaid 图表", asset: "链接到素材库文件",
+			},
+			sectionPhrases: {
+				"Section contents": "章节内容", "Section contents of $": "$ 的章节内容",
 			},
 			searchPhrases: {
 				"Find": "查找", "Replace": "替换", "next": "下一处", "previous": "上一处", "all": "全部",

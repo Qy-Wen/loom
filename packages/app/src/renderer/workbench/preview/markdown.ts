@@ -243,9 +243,16 @@ export function renderMarkdown(source: string, context?: MarkdownRenderContext, 
 	return markdown.renderer.render(tokens.slice(start, end === -1 ? undefined : end), markdown.options, env);
 }
 
-/** The visible text of an inline Markdown heading, using exactly the HTML heading renderer's rule. */
-export function markdownHeadingKey(source: string): string {
-	return headingTokenKey(markdown.parseInline(source, {})[0]);
+function headingTokenLabel(inline: MarkdownToken | undefined): string {
+	return (inline?.children ?? []).map((child) => {
+		if (/^(text|code_inline|image|math_inline|math_inline_double)$/.test(child.type)) return child.content;
+		return child.type === "softbreak" || child.type === "hardbreak" ? " " : "";
+	}).join("").trim();
+}
+
+export function markdownHeadingText(source: string): { key: string; label: string } {
+	const inline = markdown.parseInline(source, {})[0];
+	return { key: headingTokenKey(inline), label: headingTokenLabel(inline) };
 }
 
 export interface MarkdownHeading {
@@ -260,11 +267,7 @@ export function markdownHeadings(source: string): MarkdownHeading[] {
 	const tokens = markdown.parse(body, { fromRelativePath: "", assets: [] });
 	return tokens.flatMap((token, index) => {
 		if (token.type !== "heading_open" || !token.map) return [];
-		const label = (tokens[index + 1]?.children ?? []).map((child) => {
-			if (/^(text|code_inline|image|math_inline|math_inline_double)$/.test(child.type)) return child.content;
-			return child.type === "softbreak" || child.type === "hardbreak" ? " " : "";
-		}).join("").trim();
-		return [{ line: token.map[0] + 1, level: Number(token.tag[1]), label }];
+		return [{ line: token.map[0] + 1, level: Number(token.tag[1]), label: headingTokenLabel(tokens[index + 1]) }];
 	});
 }
 
