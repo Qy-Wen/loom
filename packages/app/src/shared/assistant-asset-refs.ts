@@ -1,6 +1,6 @@
 /**
  * Assistant replies use the same `<asset_ref>` / `<folder_ref>` blocks the composer stores.
- * A model that writes the attribute form (`<asset_ref path="…" asset_id="…" />`) is read the same way.
+ * Single-line asset blocks and attribute tags are accepted too.
  * `asset_id` is looked up first. A miss falls back to `path`. Anything else stays visible and is not a link.
  * An unfinished block is split off so markdown does not drop it while it streams.
  */
@@ -23,6 +23,7 @@ export function prepareAssistantContent(
 			return path === undefined ? _raw : folderMention(path, folders);
 		})
 		.replace(ASSET_BLOCK, (_raw, path: string, assetId: string | undefined) => mention(path, assetId, library, byPath))
+		.replace(INLINE_ASSET_BLOCK, (_raw, path: string, assetId: string | undefined) => mention(path, assetId, library, byPath))
 		.replace(ASSET_TAG, (_raw, attributes: string) => {
 			const { path, asset_id: assetId } = readAttributes(attributes);
 			return path === undefined ? _raw : mention(path, assetId, library, byPath);
@@ -30,8 +31,8 @@ export function prepareAssistantContent(
 	return { markdown: linked, rawTail };
 }
 
-const ASSET_BLOCK = /<asset_ref>\npath: ([^\n]*)\n(?:asset_id: ([^\n]*)\n)?(?:type: [^\n]*\n)?<\/asset_ref>/g;
-
+const ASSET_BLOCK = /<asset_ref>[ \t]*\r?\n[ \t]*path:[ \t]*([^<>\r\n]*)(?:\r?\n[ \t]*asset_id:[ \t]*([^<>\r\n]*))?(?:\r?\n[ \t]*type:[ \t]*[^<>\r\n]*)?\s*<\/asset_ref>/g;
+const INLINE_ASSET_BLOCK = /<asset_ref>[ \t]*path:[ \t]([^<>\r\n]+?)(?:[ \t]asset_id:[ \t]+([^\s<>]+)[ \t]*)?[ \t]type:[ \t]+(?:image|video|audio|text|other)[ \t]*<\/asset_ref>/g;
 const ASSET_TAG = /<asset_ref\s+([^<>]*?)\s*(?:\/>|>\s*<\/asset_ref>)/g;
 const FOLDER_BLOCK = /<folder_ref>\npath: ([^\n]*)\n<\/folder_ref>/g;
 const FOLDER_TAG = /<folder_ref\s+([^<>]*?)\s*(?:\/>|>\s*<\/folder_ref>)/g;

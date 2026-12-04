@@ -32,7 +32,9 @@ const BASE_SYSTEM_PROMPT =
 	"A user message may include <asset_ref> blocks for library files and <folder_ref> blocks for library folders the user placed in the text. A folder reference identifies a directory, not the contents of every file inside it. List or search that directory as the task requires. " +
 	"A <system-reminder> after those words is context the app attached, not text they typed. It may contain a <ui_selection> for the file selected in the library. That selection may or may not be related to the task. " +
 	"Use those blocks when they say this/the file without naming one. If they name a different path, prefer that. " +
-	"When your reply names a library file, write an <asset_ref> block with path, asset_id, and type on their own lines, in that order. Copy path and asset_id from the tool result or from a user <asset_ref>. Omit asset_id when you do not have one. For a library folder, write <folder_ref>\npath: relative/folder\n</folder_ref> and only the library-relative path, copied from a tool result or user reference. Do not invent paths or ids.";
+	"When your reply names a library file, put the <asset_ref> tags and each field on separate lines, without backticks. Follow this example:\n" +
+	"<asset_ref>\npath: notes/example.md\nasset_id: example-id\ntype: text\n</asset_ref>\n" +
+	"Copy path, asset_id, and type from the tool result or a user <asset_ref>. Omit asset_id when you do not have one. For a library folder, write <folder_ref>\npath: relative/folder\n</folder_ref> and only the library-relative path, copied from a tool result or user reference. Do not invent paths or ids.";
 
 /** System prompt for the open asset library. `null` means no library is open. */
 export function systemPromptForLibrary(rootPath: string | null): string {

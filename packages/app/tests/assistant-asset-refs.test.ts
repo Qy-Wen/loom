@@ -36,6 +36,30 @@ describe("prepareAssistantContent", () => {
 		assert.equal(markdown, "见 [archive/hero.mp4](#loom-asset:asset-2)");
 	});
 
+	it("links single-line asset blocks by id or path", () => {
+		const assets = new Map([["asset-1", { path: "notes/常见 问题.md" }]]);
+		assert.deepEqual(
+			prepareAssistantContent("<asset_ref> path: notes/旧文档.md asset_id: asset-1 type: text</asset_ref>", assets),
+			{ markdown: "[notes/常见 问题.md](#loom-asset:asset-1)", rawTail: "" },
+		);
+		assert.equal(
+			prepareAssistantContent("见 <asset_ref> path: notes\\常见 问题.md type: text </asset_ref>。", assets).markdown,
+			"见 [notes/常见 问题.md](#loom-asset:asset-1)。",
+		);
+	});
+
+	it("links multiline asset blocks with the closing tag on the last field's line", () => {
+		const path = "Harness/Rag/Rag常见问题.md";
+		const id = "rag-doc";
+		const assets = new Map([[id, { path }]]);
+		const reply = `已更新。<asset_ref>\npath: ${path}\nasset_id: ${id}\ntype: text</asset_ref>请查看。`;
+		for (const text of [reply, reply.replaceAll("\n", "\r\n")]) {
+			assert.deepEqual(prepareAssistantContent(text, assets), {
+				markdown: `已更新。[${path}](#loom-asset:${id})请查看。`, rawTail: "",
+			});
+		}
+	});
+
 	it("falls back to the path when the id is missing or unknown", () => {
 		const missing = prepareAssistantContent(block("clips/hero.mp4", "gone", "video"), library);
 		const empty = prepareAssistantContent(block("clips/hero.mp4", "", "video"), library);

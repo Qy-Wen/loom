@@ -7,7 +7,7 @@ describe("systemPromptForLibrary", () => {
 		const prompt = systemPromptForLibrary("D:\\library");
 		assert.match(prompt, /working directory, is D:\\library/);
 		assert.match(prompt, /read, edit, write, and the available shell tool \(bash or powershell\)/);
-		assert.match(prompt, /<asset_ref>/);
+		assert.match(prompt, /<asset_ref>\npath: [^\n]+\nasset_id: [^\n]+\ntype: text\n<\/asset_ref>/);
 		assert.match(prompt, /Omit asset_id when you do not have one/);
 		assert.match(prompt, /<system-reminder>/);
 		assert.match(prompt, /<ui_selection>/);
