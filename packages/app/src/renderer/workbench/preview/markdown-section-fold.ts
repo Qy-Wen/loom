@@ -1,4 +1,5 @@
 import { codeFolding, foldedRanges, foldEffect, syntaxTree, unfoldEffect } from "@codemirror/language";
+import { markdownLanguage } from "@codemirror/lang-markdown";
 import { EditorState, type Range, type StateEffect, type Text } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { MarkdownDefaultFoldLevel } from "../../../shared/markdown-file.ts";
@@ -70,6 +71,47 @@ export function applyMarkdownDefaultFold(view: EditorView, level: MarkdownDefaul
 	});
 }
 
+function sectionHeadings(doc: Text, tree: ReturnType<typeof syntaxTree>) {
+	const parents: { id: string; level: number }[] = [];
+	const occurrences = new Map<string, number>();
+	const headings = new Map<string, { node: SyntaxNode; level: number }>();
+	tree.iterate({ enter(node) {
+		const heading = editorHeading(doc, node);
+		if (!heading) return;
+		while (parents.length && parents[parents.length - 1].level >= heading.level) parents.pop();
+		const key = `${parents.at(-1)?.id ?? ""}/${JSON.stringify([heading.level, heading.label])}`;
+		const occurrence = (occurrences.get(key) ?? 0) + 1;
+		occurrences.set(key, occurrence);
+		const id = `${key}:${occurrence}`;
+		parents.push({ id, level: heading.level });
+		headings.set(id, { node: node.node, level: heading.level });
+		return false;
+	} });
+	return headings;
+}
+
+/** A disk reload replaces the whole buffer, so carry folds by heading rather than by offsets. */
+export function restoreMarkdownFolds(state: EditorState, doc: Text, defaultLevel: MarkdownDefaultFoldLevel): StateEffect<FoldRange>[] {
+	const folds = foldedRanges(state);
+	if (folds.size === 0 && defaultLevel === 0) return [];
+	const foldedStarts = new Set<number>();
+	folds.between(0, state.doc.length, (from) => { foldedStarts.add(from); });
+	const previous = new Map<string, boolean>();
+	for (const [id, { node, level }] of sectionHeadings(state.doc, fullMarkdownTree(state))) {
+		const from = state.doc.lineAt(node.to).to;
+		if (foldedStarts.has(from)) previous.set(id, true);
+		else if (level === defaultLevel && sectionEnd(state.doc, node, level) > from) previous.set(id, false);
+	}
+	const effects: StateEffect<FoldRange>[] = [];
+	for (const [id, { node, level }] of sectionHeadings(doc, markdownLanguage.parser.parse(doc.toString()))) {
+		if (!(previous.get(id) ?? level === defaultLevel)) continue;
+		const from = doc.lineAt(node.to).to;
+		const to = sectionEnd(doc, node, level);
+		if (to > from) effects.push(foldEffect.of({ from, to }));
+	}
+	return effects;
+}
+
 class SectionButton extends WidgetType {
 	constructor(readonly label: string, readonly expanded: boolean) { super(); }
 
@@ -109,7 +151,7 @@ function sectionButtons(view: EditorView): DecorationSet {
 			const incompleteSection = node.node.parent?.to === tree.length && tree.length < state.doc.length;
 			const hasBody = next ? nextLevel === null || nextLevel > level : incompleteSection;
 			if (!folded && !hasBody) return false;
-			const heading = editorHeading(state, node)!;
+			const heading = editorHeading(state.doc, node)!;
 			const label = heading.label ? state.phrase("Section contents of $", heading.label) : state.phrase("Section contents");
 			controls.push(Decoration.widget({ widget: new SectionButton(label, !folded), side: -1 }).range(node.from));
 			return false;

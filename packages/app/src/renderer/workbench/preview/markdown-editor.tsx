@@ -123,6 +123,7 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 			find: t.find,
 			insertCommands: t.preview.insertCommands,
 		}, {
+			getDefaultFoldLevel: readDefaultFoldLevel,
 			chooseTableAction: (state) => window.loom.showTableContextMenu(state),
 			chooseTextAction: (state) => window.loom.showEditorContextMenu(state),
 			chooseDropAction: (filenames) => window.loom.showMarkdownDropMenu(filenames),
@@ -138,7 +139,6 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 		}, modeRef.current);
 		editorRef.current = editor;
 		const { view } = editor;
-		applyMarkdownDefaultFold(view, readDefaultFoldLevel());
 		setOutlineDocument(view.state.doc);
 		let scroll = view.scrollSnapshot();
 		const rememberScroll = () => { scroll = view.scrollSnapshot(); };

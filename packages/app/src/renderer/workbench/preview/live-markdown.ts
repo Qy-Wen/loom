@@ -480,7 +480,7 @@ export function liveDecorations(state: EditorState, from = 0, to = state.doc.len
 			}
 			const heading = HEADINGS[node.name];
 			if (heading) {
-				const info = editorHeading(state, node)!;
+				const info = editorHeading(state.doc, node)!;
 				const first = state.doc.lineAt(node.from).from;
 				const attributes: Record<string, string> = { role: "heading", "aria-level": String(info.level), "data-heading": info.key };
 				if (info.label) attributes["aria-label"] = info.label;

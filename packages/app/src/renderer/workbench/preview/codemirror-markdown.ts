@@ -17,11 +17,12 @@ import { markdownFormatPlans } from "./markdown-format.ts";
 import { markdownInlineSelection } from "./markdown-inline-selection.ts";
 import { markdownInsert, openMarkdownInsert } from "./markdown-insert.ts";
 import { markdownFileDrop, type MarkdownDropHost } from "./markdown-file-drop.ts";
-import { markdownSectionFolding } from "./markdown-section-fold.ts";
+import { applyMarkdownDefaultFold, markdownSectionFolding, restoreMarkdownFolds } from "./markdown-section-fold.ts";
 import { editingEmbed, embedUnderPointer, revealEmbedSource } from "./live-embed.ts";
 import { isImeComposing } from "../../components/ime-composition.ts";
 import type { EditorClipboardAction, MarkdownContextAction, MarkdownContextState } from "../../../shared/ipc.ts";
 import type { Messages } from "../../../shared/locale.ts";
+import type { MarkdownDefaultFoldLevel } from "../../../shared/markdown-file.ts";
 
 export type MarkdownMode = "edit" | "read" | "source";
 const replaceText = Annotation.define<boolean>();
@@ -53,6 +54,7 @@ export interface MarkdownEditorLabels {
 
 /** What the editor asks the window for. */
 export interface MarkdownEditorHost extends MarkdownDropHost {
+	getDefaultFoldLevel(): MarkdownDefaultFoldLevel;
 	chooseTableAction: TableHooks["chooseAction"];
 	chooseTextAction(state: MarkdownContextState): Promise<MarkdownContextAction | null>;
 	clipboard(action: EditorClipboardAction): Promise<void>;
@@ -224,6 +226,7 @@ export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLEle
 	];
 	view = new EditorView({ parent, state: EditorState.create({ doc: text, extensions }) });
 	view.scrollDOM.classList.add("thin-scroll");
+	applyMarkdownDefaultFold(view, host.getDefaultFoldLevel());
 	function openEmbedMenu(embed: NonNullable<ReturnType<typeof embedUnderPointer>>): void {
 		const { state } = view;
 		void chooseEmbedAction(state.readOnly, true).then((action) => {
@@ -308,10 +311,14 @@ export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLEle
 			view.dispatch({ effects: accessible.reconfigure(EditorView.contentAttributes.of({ "aria-label": next, spellcheck: "false" })) });
 		},
 		setText(next) {
-			if (view.state.doc.toString() === next) return;
+			const { state } = view;
+			if (state.doc.toString() === next) return;
+			const doc = state.toText(next);
+			if (state.doc.eq(doc)) return;
+			const effects = restoreMarkdownFolds(state, doc, host.getDefaultFoldLevel());
 			replacing = true;
 			try {
-				view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: next }, annotations: replaceText.of(true) });
+				view.dispatch({ changes: { from: 0, to: state.doc.length, insert: doc }, annotations: replaceText.of(true), effects });
 			} finally {
 				replacing = false;
 			}

@@ -2,6 +2,40 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "./loom.ts";
 
+test("an outside Markdown update preserves folds and applies the default to new sections", async ({ loomPage: page, electronApp }) => {
+	test.skip(!electronApp, "isolated Electron required");
+	const root = () => page.evaluate(async () => (await window.loom.getLibrarySnapshot()).rootPath);
+	await expect.poll(root).toBeTruthy();
+	const path = join((await root())!, "External folds.md");
+	await writeFile(path, "# Document\n\nOriginal introduction\n\n### Closed\n\nOriginal closed body\n\n### Open\n\nOriginal open body\n\n## Manual\n\nOriginal manual body\n");
+	await page.evaluate(() => localStorage.setItem("loom.markdown.defaultFold", "3"));
+	await page.locator(".library-sidebar .asset-row").filter({ hasText: "External folds.md" }).click();
+	const editor = page.getByRole("textbox", { name: "Edit External folds.md" });
+	const toggle = (title: string) => editor.getByRole("button", { name: `Section contents of ${title}`, exact: true });
+	await expect(toggle("Closed")).toHaveAttribute("aria-expanded", "false");
+	await expect(toggle("Open")).toHaveAttribute("aria-expanded", "false");
+	await toggle("Open").click();
+	await toggle("Manual").click();
+	await expect(toggle("Open")).toHaveAttribute("aria-expanded", "true");
+	await expect(toggle("Manual")).toHaveAttribute("aria-expanded", "false");
+
+	await writeFile(path, [
+		"# Document", "", "Updated introduction", "",
+		"### Open", "", "Updated open body", "",
+		"### Closed", "", "Updated closed body", "",
+		"### Added", "", "New section body", "",
+		"## Manual", "", "Updated manual body", "",
+	].join("\n"));
+	await expect(editor.getByText("Updated introduction")).toBeVisible();
+	await expect(editor.getByText("Updated open body")).toBeVisible();
+	for (const title of ["Closed", "Added", "Manual"]) await expect(toggle(title)).toHaveAttribute("aria-expanded", "false");
+	await expect(editor.getByText("Updated closed body")).toHaveCount(0);
+	await expect(editor.getByText("New section body")).toHaveCount(0);
+	await expect(editor.getByText("Updated manual body")).toHaveCount(0);
+	await toggle("Closed").click();
+	await expect(editor.getByText("Updated closed body")).toBeVisible();
+});
+
 test("Markdown section folds respect heading levels and reveal navigation targets", async ({ loomPage: page, electronApp }) => {
 	test.skip(!electronApp, "isolated Electron required");
 	const root = () => page.evaluate(async () => (await window.loom.getLibrarySnapshot()).rootPath);
