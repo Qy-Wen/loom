@@ -80,6 +80,7 @@ import { AgentStatsStore } from "./chat/agent-stats-store.ts";
 import { parseByteRange } from "./desktop/byte-range.ts";
 import { type AgentEndpoint, type AssetContextAction, type AssetTabContextAction, type CanvasContextAction, type CanvasContextState, type FolderContextAction, type LibraryContextAction, type LibraryCreateAction, type EditorClipboardAction, type EditorContextAction, type EditorContextState, type MarkdownContextAction, type MarkdownContextState, type MarkdownDropAction, type MarkdownFormat, type TableContextAction, type TableContextState, type UiSelectionDraft, IPC, markdownFormats } from "../shared/ipc.ts";
 import { markdownEmbedLayout } from "../shared/markdown-reference.ts";
+import { MARKDOWN_DEFAULT_FOLD_LEVELS, type MarkdownDefaultFoldLevel } from "../shared/markdown-file.ts";
 import { getUiSelection, parseUiSelectionDraft, setUiSelection } from "./composer/ui-selection.ts";
 import { parseGeneralSettingsPatch, resolveAppLanguage } from "../shared/general-settings.ts";
 import { messagesFor, uiPlatform, type Messages, type UiPlatform } from "../shared/locale.ts";
@@ -156,7 +157,7 @@ const ownsAppInstance = app.requestSingleInstanceLock();
 if (!ownsAppInstance) app.exit(0);
 app.on("second-instance", () => { BrowserWindow.getAllWindows()[0]?.focus(); });
 
-type ContextMenuItem<T extends string> =
+type ContextMenuItem<T> =
 	| { type: "separator" }
 	| { label: string; submenu: ContextMenuItem<T>[] }
 	| { label: string; enabled?: boolean; checked?: boolean; click: () => T };
@@ -218,9 +219,10 @@ function libraryCreateMenuItems(t: Messages, filesEnabled = true): ContextMenuIt
 	];
 }
 
-function popupContextMenu<T extends string>(
+function popupContextMenu<T>(
 	event: IpcMainInvokeEvent,
 	items: ContextMenuItem<T>[],
+	position?: { x: number; y: number },
 ): Promise<T | null> {
 	const owner = BrowserWindow.fromWebContents(event.sender) ?? undefined;
 	return new Promise((resolveAction) => {
@@ -238,6 +240,7 @@ function popupContextMenu<T extends string>(
 		const menu = Menu.buildFromTemplate(items.map(toTemplate));
 		menu.popup({
 			window: owner,
+			...position,
 			callback: () => {
 				owner?.focus();
 				event.sender.focus();
@@ -790,6 +793,21 @@ function registerIpc(): void {
 	ipcMain.handle(IPC.showEditorContextMenu, async (event, state: MarkdownContextState): Promise<MarkdownContextAction | null> => {
 		const { t } = await uiCopy();
 		return popupContextMenu(event, markdownMenuItems(t, state));
+	});
+	ipcMain.handle(IPC.showMarkdownOptionsMenu, async (event, anchor: { x: number; y: number }, current: MarkdownDefaultFoldLevel) => {
+		const { t } = await uiCopy();
+		const zoom = event.sender.getZoomFactor();
+		const position = Number.isFinite(anchor?.x) && Number.isFinite(anchor?.y)
+			? { x: Math.round(anchor.x * zoom), y: Math.round(anchor.y * zoom) }
+			: undefined;
+		return popupContextMenu<MarkdownDefaultFoldLevel>(event, [{
+			label: t.preview.defaultFold,
+			submenu: MARKDOWN_DEFAULT_FOLD_LEVELS.map((level) => ({
+				label: t.preview.defaultFoldLevels[level - 1],
+				checked: level === current,
+				click: () => level === current ? 0 : level,
+			})),
+		}], position);
 	});
 	ipcMain.handle(IPC.showMarkdownDropMenu, async (event, nativeFilenames?: readonly string[]) => {
 		if (nativeFilenames && !nativeFilenames.some((name) => markdownEmbedLayout(assetTypeFromPath(name), name))) return "link";

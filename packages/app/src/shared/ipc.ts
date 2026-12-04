@@ -38,6 +38,7 @@ import type {
 } from "@loom/agent";
 import type { McpServerDraft, McpServerStatus, McpSettingsView, McpSettingsPatch } from "./mcp-settings.ts";
 import type { GeneralSettings } from "./general-settings.ts";
+import type { MarkdownDefaultFoldLevel } from "./markdown-file.ts";
 import type {
 	CreateSkillInput,
 	SkillDetail,
@@ -176,6 +177,7 @@ export const IPC = {
 	showCanvasContextMenu: "loom:showCanvasContextMenu",
 	showTableContextMenu: "loom:showTableContextMenu",
 	showEditorContextMenu: "loom:showEditorContextMenu",
+	showMarkdownOptionsMenu: "loom:showMarkdownOptionsMenu",
 	showMarkdownDropMenu: "loom:showMarkdownDropMenu",
 	runEditorClipboard: "loom:runEditorClipboard",
 	renameAsset: "loom:renameAsset",
@@ -336,6 +338,7 @@ export interface LoomApi {
 	showCanvasContextMenu: (state: CanvasContextState) => Promise<CanvasContextAction | null>;
 	showTableContextMenu: (state: TableContextState) => Promise<TableContextAction | null>;
 	showEditorContextMenu: (state: MarkdownContextState) => Promise<MarkdownContextAction | null>;
+	showMarkdownOptionsMenu: (anchor: { x: number; y: number }, foldLevel: MarkdownDefaultFoldLevel) => Promise<MarkdownDefaultFoldLevel | null>;
 	showMarkdownDropMenu: (nativeFilenames?: readonly string[]) => Promise<MarkdownDropAction | null>;
 	/** Use Chromium's clipboard events, including CodeMirror and table-specific formats. */
 	runEditorClipboard: (action: EditorClipboardAction) => Promise<void>;

@@ -1,6 +1,7 @@
 import { codeFolding, foldedRanges, foldEffect, syntaxTree, unfoldEffect } from "@codemirror/language";
-import { EditorState, type Range, type StateEffect } from "@codemirror/state";
+import { EditorState, type Range, type StateEffect, type Text } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import type { MarkdownDefaultFoldLevel } from "../../../shared/markdown-file.ts";
 import { editorHeading, editorHeadingLevel, fullMarkdownTree } from "./editor-heading.ts";
 
 interface FoldRange { from: number; to: number }
@@ -19,6 +20,16 @@ function foldAt(state: EditorState, position: number): FoldRange | undefined {
 	return fold;
 }
 
+function sectionEnd(doc: Text, heading: SyntaxNode, level: number): number {
+	let last = heading;
+	for (let next = heading.nextSibling; next; next = next.nextSibling) {
+		const nextLevel = editorHeadingLevel(next.name);
+		if (nextLevel !== null && nextLevel <= level) break;
+		last = next;
+	}
+	return doc.lineAt(last.to).to;
+}
+
 function toggleSection(view: EditorView, position: number) {
 	const { state } = view;
 	// The end of a section can be well beyond CodeMirror's parsed viewport.
@@ -30,18 +41,33 @@ function toggleSection(view: EditorView, position: number) {
 		view.dispatch({ effects: unfoldEffect.of(folded) });
 		return;
 	}
-	const level = editorHeadingLevel(heading.name)!;
-	let last = heading;
-	for (let next = heading.nextSibling; next; next = next.nextSibling) {
-		const nextLevel = editorHeadingLevel(next.name);
-		if (nextLevel !== null && nextLevel <= level) break;
-		last = next;
-	}
-	const to = state.doc.lineAt(last.to).to;
+	const to = sectionEnd(state.doc, heading, editorHeadingLevel(heading.name)!);
 	if (to <= from) return;
 	const { head } = state.selection.main;
 	const selection = head > from && head <= to ? { anchor: heading.from } : undefined;
 	view.dispatch({ selection, effects: foldEffect.of({ from, to }) });
+}
+
+export function applyMarkdownDefaultFold(view: EditorView, level: MarkdownDefaultFoldLevel): void {
+	const { state } = view;
+	const effects: StateEffect<FoldRange>[] = [];
+	foldedRanges(state).between(0, state.doc.length, (from, to) => { effects.push(unfoldEffect.of({ from, to })); });
+	const { head } = state.selection.main;
+	let anchor: number | undefined;
+	if (level) fullMarkdownTree(state).iterate({ enter(node) {
+		if (editorHeadingLevel(node.name) !== level) return;
+		const from = state.doc.lineAt(node.to).to;
+		const to = sectionEnd(state.doc, node.node, level);
+		if (to <= from) return false;
+		effects.push(foldEffect.of({ from, to }));
+		if (head > from && head <= to) anchor ??= node.from;
+		return false;
+	} });
+	if (effects.length) view.dispatch({
+		effects,
+		selection: anchor === undefined ? undefined : { anchor },
+		scrollIntoView: anchor !== undefined,
+	});
 }
 
 class SectionButton extends WidgetType {

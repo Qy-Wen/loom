@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Text } from "@codemirror/state";
 import type { Asset } from "@loom/core";
-import { markdownAccess } from "../../../shared/markdown-file.ts";
+import { MARKDOWN_DEFAULT_FOLD_LEVELS, markdownAccess, type MarkdownDefaultFoldLevel } from "../../../shared/markdown-file.ts";
 import { LibraryFileSearch } from "../../components/library-file-search.tsx";
 import { useLocale } from "../../locale.tsx";
 import { createMarkdownEditor, type MarkdownEditor as MarkdownEditorHandle, type MarkdownMode } from "./codemirror-markdown.ts";
@@ -11,6 +11,7 @@ import { DocumentModeButton } from "./document-mode-button.tsx";
 import { FavoriteButton } from "./favorite-button.tsx";
 import { markdownFindIconPath } from "./markdown-find.ts";
 import { MarkdownOutline } from "./markdown-outline.tsx";
+import { applyMarkdownDefaultFold } from "./markdown-section-fold.ts";
 import { TextFileSave, type TextFiles } from "./text-file-save.ts";
 
 const files: TextFiles = {
@@ -20,6 +21,16 @@ const files: TextFiles = {
 
 /** Leaving and returning to a file finds its unsaved text, including a save conflict. */
 const sessions = new Map<string, TextFileSave>();
+const defaultFoldPreferenceKey = "loom.markdown.defaultFold";
+
+function readDefaultFoldLevel(): MarkdownDefaultFoldLevel {
+	try {
+		const stored = localStorage.getItem(defaultFoldPreferenceKey);
+		return MARKDOWN_DEFAULT_FOLD_LEVELS.find((level) => String(level) === stored) ?? 0;
+	} catch {
+		return 0;
+	}
+}
 
 /** One text, save session and CodeMirror view for live editing, reading and source editing. */
 export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOpenAsset, registerMarkdown, outlineHost }: {
@@ -36,11 +47,12 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 	const [save, setSave] = useState<TextFileSave | null>(() => sessions.get(assetId) ?? null);
 	const saveRef = useRef(save);
 	const [failure, setFailure] = useState<string | null>(null);
-	const [insertIssue, setInsertIssue] = useState<string | null>(null);
+	const [actionIssue, setActionIssue] = useState<string | null>(null);
 	const [pickReference, setPickReference] = useState<((file: Asset) => void) | null>(null);
 	const [reading, setReading] = useState(false);
 	const [source, setSource] = useState(false);
 	const [findOpen, setFindOpen] = useState(false);
+	const [optionsOpen, setOptionsOpen] = useState(false);
 	const [outlineDocument, setOutlineDocument] = useState<Text | null>(null);
 	const [, rerender] = useState(0);
 	const rootRef = useRef<HTMLDivElement>(null);
@@ -117,15 +129,16 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 			clipboard: (action) => window.loom.runEditorClipboard(action),
 			pickAsset: (onPick) => setPickReference(() => onPick),
 			importFiles: async (files) => {
-				setInsertIssue(null);
+				setActionIssue(null);
 				const paths = files.map((file) => window.loom.pathForFile(file)).filter(Boolean);
 				if (!paths.length) throw new Error(t.library.importFailed);
 				return window.loom.importComposerFiles(paths);
 			},
-			onDropError: (cause) => setInsertIssue(cause instanceof Error ? cause.message : t.library.importFailed),
+			onDropError: (cause) => setActionIssue(cause instanceof Error ? cause.message : t.library.importFailed),
 		}, modeRef.current);
 		editorRef.current = editor;
 		const { view } = editor;
+		applyMarkdownDefaultFold(view, readDefaultFoldLevel());
 		setOutlineDocument(view.state.doc);
 		let scroll = view.scrollSnapshot();
 		const rememberScroll = () => { scroll = view.scrollSnapshot(); };
@@ -180,6 +193,25 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 		return () => window.removeEventListener("keydown", find, true);
 	}, []);
 
+	async function showMarkdownOptions(button: HTMLButtonElement): Promise<void> {
+		const editor = editorRef.current;
+		if (!editor || optionsOpen) return;
+		const { left, bottom } = button.getBoundingClientRect();
+		setOptionsOpen(true);
+		setActionIssue(null);
+		try {
+			const level = await window.loom.showMarkdownOptionsMenu({ x: left, y: bottom }, readDefaultFoldLevel());
+			if (level === null || editorRef.current !== editor) return;
+			if (level === 0) localStorage.removeItem(defaultFoldPreferenceKey);
+			else localStorage.setItem(defaultFoldPreferenceKey, String(level));
+			applyMarkdownDefaultFold(editor.view, level);
+		} catch {
+			setActionIssue(t.preview.markdownOptionsFailed);
+		} finally {
+			setOptionsOpen(false);
+		}
+	}
+
 	if (failure) return <>
 		<div className="preview-placeholder"><strong>{filename}</strong><span>{failure}</span></div>
 		{outlineHost && createPortal(<p className="markdown-outline-message">{t.preview.outlineUnavailable}</p>, outlineHost)}
@@ -206,6 +238,14 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 						<path d="M12 5v14M5 12h14" />
 					</svg>
 				</button>}
+				<button type="button" className="markdown-options-trigger" aria-label={t.preview.markdownOptions}
+					data-tooltip={optionsOpen ? undefined : t.preview.markdownOptions} aria-haspopup="menu" aria-expanded={optionsOpen}
+					onMouseDown={(event) => { if (event.button === 0) event.preventDefault(); }}
+					onClick={(event) => void showMarkdownOptions(event.currentTarget)}>
+					<svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+						<circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" />
+					</svg>
+				</button>
 				<div className="markdown-toolbar-find" role="group" aria-label={t.find.label}>
 					{!findOpen && <button type="button" className="markdown-find-trigger" aria-label={t.find.label}
 						aria-expanded="false" data-tooltip={t.find.placeholder} onMouseDown={(event) => event.preventDefault()} onClick={() => editorRef.current?.find()}>
@@ -217,9 +257,9 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 			{access !== "live" && <div className="markdown-mode-notice" role="note">{access === "read" ? t.preview.editorReadOnly : t.preview.editorLargeSource}</div>}
 			<div className="markdown-editor-body">
 				<div className="markdown-editor-input" ref={hostRef} />
-				{insertIssue && <div className="markdown-editor-status" role="alert">
-					<span className="markdown-editor-problem">{insertIssue}</span>
-					<button type="button" onClick={() => setInsertIssue(null)}>{t.app.dismiss}</button>
+				{actionIssue && <div className="markdown-editor-status" role="alert">
+					<span className="markdown-editor-problem">{actionIssue}</span>
+					<button type="button" onClick={() => setActionIssue(null)}>{t.app.dismiss}</button>
 				</div>}
 				{(save.state === "error" || save.state === "conflict") && <div className="markdown-editor-status" role="status">
 					{save.state === "error" && <><span className="markdown-editor-problem">{t.preview.editorFailed(save.error ?? "")}</span><button type="button" onClick={flush}>{t.preview.editorRetry}</button></>}

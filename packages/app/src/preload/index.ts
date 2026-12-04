@@ -31,6 +31,7 @@ const api: LoomApi = {
 	showCanvasContextMenu: (state) => ipcRenderer.invoke(IPC.showCanvasContextMenu, state),
 	showTableContextMenu: (state) => ipcRenderer.invoke(IPC.showTableContextMenu, state),
 	showEditorContextMenu: (state) => ipcRenderer.invoke(IPC.showEditorContextMenu, state),
+	showMarkdownOptionsMenu: (anchor, foldLevel) => ipcRenderer.invoke(IPC.showMarkdownOptionsMenu, anchor, foldLevel),
 	showMarkdownDropMenu: (nativeFilenames) => ipcRenderer.invoke(IPC.showMarkdownDropMenu, nativeFilenames),
 	runEditorClipboard: (action) => ipcRenderer.invoke(IPC.runEditorClipboard, action),
 	renameAsset: (assetId, filename) => ipcRenderer.invoke(IPC.renameAsset, assetId, filename),

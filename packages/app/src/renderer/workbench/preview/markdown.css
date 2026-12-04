@@ -142,6 +142,15 @@
 	color: var(--lm-text-secondary);
 }
 
+.markdown-workbench .document-toolbar > .markdown-options-trigger[aria-expanded="true"] {
+	background: var(--lm-surface-hover);
+}
+
+.markdown-options-trigger:focus-visible {
+	outline: 2px solid var(--lm-focus-ring);
+	outline-offset: -2px;
+}
+
 .markdown-toolbar-find {
 	--markdown-find-trigger-size: var(--lm-size-lg);
 	flex: 0 1 var(--markdown-find-trigger-size);

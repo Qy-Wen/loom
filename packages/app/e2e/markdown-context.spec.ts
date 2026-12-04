@@ -4,7 +4,7 @@ import type { ElectronApplication, Page } from "playwright";
 import type { Locator } from "@playwright/test";
 import { expect, test } from "./loom.ts";
 
-type MenuItem = { label: string; enabled: boolean; checked: boolean; submenu?: MenuItem[] };
+type MenuItem = { label: string; type: string; enabled: boolean; checked: boolean; submenu?: MenuItem[] };
 async function openFile(page: Page, app: ElectronApplication, root: string): Promise<void> {
 	await app.evaluate(({ dialog }, path) => {
 		const original = dialog.showOpenDialog;
@@ -20,11 +20,11 @@ async function openFile(page: Page, app: ElectronApplication, root: string): Pro
 }
 
 /** Exercise the real menu items and their IPC callbacks without leaving a native menu open in automation. */
-async function menu(app: ElectronApplication, target: Locator, label?: string, x?: number): Promise<MenuItem[]> {
+async function menu(app: ElectronApplication, target: Locator, label?: string, x?: number, keyboard = false): Promise<MenuItem[]> {
 	await app.evaluate(({ Menu }, wanted) => {
 		const state = globalThis as unknown as { contextMenuItems: MenuItem[] | null };
 		const describe = (items: Electron.MenuItem[]): MenuItem[] => items.filter((item) => !!item.label).map((item) => ({
-			label: item.label, enabled: item.enabled, checked: item.checked,
+			label: item.label, type: item.type, enabled: item.enabled, checked: item.checked,
 			submenu: item.submenu ? describe(item.submenu.items) : undefined,
 		}));
 		const find = (items: Electron.MenuItem[]): Electron.MenuItem | undefined => {
@@ -41,13 +41,58 @@ async function menu(app: ElectronApplication, target: Locator, label?: string, x
 			options?.callback?.();
 		};
 	}, label);
-	await target.click({ button: "right", ...(x === undefined ? {} : { position: { x, y: 10 } }) });
+	if (keyboard) await target.press("Enter");
+	else await target.click({ button: "right", ...(x === undefined ? {} : { position: { x, y: 10 } }) });
 	const items = () => app.evaluate(() => (globalThis as unknown as { contextMenuItems: MenuItem[] | null }).contextMenuItems);
 	await expect.poll(items).not.toBeNull();
 	return (await items())!;
 }
 
 const clipboardText = (app: ElectronApplication) => app.evaluate(({ clipboard }) => clipboard.readText());
+
+test("Markdown options share the default fold level across files and remember it after reload", async ({ loomPage: page, electronApp, unopenedLibraryRoot: root }) => {
+	test.skip(!electronApp, "isolated Electron required");
+	const source = "# Start\n\n## Details\n\nFold this body\n\n### Child\n\nNested body\n\n# Other\n\n### Standalone\n\nKeep this body\n";
+	await Promise.all([writeFile(join(root, "a.md"), source), writeFile(join(root, "b.md"), source)]);
+	await openFile(page, electronApp!, root);
+	const toolbar = page.getByRole("toolbar", { name: "Markdown view" });
+	const options = toolbar.getByRole("button", { name: "Markdown options" });
+	const open = (name: string) => page.locator(".library-sidebar .asset-row").filter({ hasText: name }).click();
+	const body = (name: string) => page.getByRole("textbox", { name: `Edit ${name}` });
+	const details = (name: string) => body(name).getByRole("button", { name: "Section contents of Details" });
+	const choice = async (label?: string) => (await menu(electronApp!, options, label, undefined, true))
+		.find((item) => item.label === "Collapse by default")?.submenu;
+
+	await expect(toolbar.locator("button[aria-label='Insert'] + button")).toHaveAccessibleName("Markdown options");
+	await expect(details("a.md")).toHaveAttribute("aria-expanded", "true");
+	const initial = await choice("Heading 2");
+	expect(initial?.map((item) => [item.label, item.type, item.checked])).toEqual(
+		Array.from({ length: 6 }, (_, i) => [`Heading ${i + 1}`, "checkbox", false]),
+	);
+	await expect(details("a.md")).toHaveAttribute("aria-expanded", "false");
+	await expect(body("a.md").getByText("Nested body")).toHaveCount(0);
+	await expect(body("a.md").getByText("Keep this body")).toBeVisible();
+	await details("a.md").click();
+	await expect(details("a.md")).toHaveAttribute("aria-expanded", "true");
+
+	await open("b.md");
+	await expect(details("b.md")).toHaveAttribute("aria-expanded", "false");
+	await open("a.md");
+	await expect(details("a.md")).toHaveAttribute("aria-expanded", "false");
+	await page.reload();
+	await open("b.md");
+	await expect(details("b.md")).toHaveAttribute("aria-expanded", "false");
+
+	await toolbar.getByRole("button", { name: "Reading mode", exact: true }).click();
+	const saved = await choice("Heading 2");
+	expect(saved?.filter((item) => item.checked).map((item) => item.label)).toEqual(["Heading 2"]);
+	await expect(body("b.md").getByText("Fold this body")).toBeVisible();
+	const cleared = await choice();
+	expect(cleared?.every((item) => !item.checked)).toBe(true);
+	await open("a.md");
+	await expect(details("a.md")).toHaveAttribute("aria-expanded", "true");
+	expect(await readFile(join(root, "a.md"), "utf8")).toBe(source);
+});
 
 test("the Markdown text menu copies, cuts, pastes, selects all and uses the editor undo history", async ({ loomPage: page, electronApp, unopenedLibraryRoot: root }) => {
 	test.skip(!electronApp, "isolated Electron required");
