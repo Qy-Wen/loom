@@ -26,7 +26,8 @@ export class AgUiAdapter extends AbstractAgent {
 	private observe(input: RunAgentInput, submit: boolean): Observable<BaseEvent> {
 		return new Observable((subscriber) => {
 			let cancelled = false;
-			const emit = (event: object) => { if (!cancelled) subscriber.next(event as BaseEvent); };
+			let terminated = false;
+			const emit = (event: object) => { if (!cancelled && !terminated) subscriber.next(event as BaseEvent); };
 			let finished = false;
 			let abort = async () => {};
 			const complete = Promise.withResolvers<void>();
@@ -39,9 +40,18 @@ export class AgUiAdapter extends AbstractAgent {
 			if (submit) this.active.set(input.threadId, handle);
 			void (async () => {
 				const childWatches: Array<{ stop: () => Promise<unknown> }> = [];
+				const childTrackers: Array<{ waitIdle: () => Promise<void> }> = [];
 				const watchedChildren = new Set<number>();
 				let stream: ConversationWatch | undefined;
 				let approvals: DocumentWatch<{ pending: PendingToolApproval[] }> | undefined;
+				const stopWatches = async () => {
+					const currentApprovals = approvals; approvals = undefined;
+					const currentStream = stream; stream = undefined;
+					const currentChildren = childWatches.splice(0);
+					await currentApprovals?.stop();
+					await currentStream?.stop();
+					for (const child of currentChildren) await child.stop();
+				};
 				const checkEnd = (watch: { closed: Promise<import("@loom/agent").WatchEnd> }) => {
 					void watch.closed.then((end) => { if ("error" in end) failure.reject(end.error); });
 				};
@@ -76,10 +86,24 @@ export class AgUiAdapter extends AbstractAgent {
 						const child = attached.watch;
 						childWatches.push(child); checkEnd(child);
 						const transcript = new ConversationTranscript((query, limit, ctx) => attached.conversation.entries(query, limit, undefined, ctx));
+						let childRunning = (child.value.docs["pi.live"] as LiveState | undefined)?.run !== undefined;
+						let resolveChildIdle: (() => void) | undefined;
+						const updateChildRunning = (view: ConversationView) => {
+							childRunning = (view.docs["pi.live"] as LiveState | undefined)?.run !== undefined;
+							if (!childRunning) { resolveChildIdle?.(); resolveChildIdle = undefined; }
+						};
+						void child.closed.then(() => { childRunning = false; resolveChildIdle?.(); resolveChildIdle = undefined; });
+						childTrackers.push({
+							waitIdle: () => !childRunning ? Promise.resolve() : new Promise<void>((resolve) => {
+								const prior = resolveChildIdle;
+								resolveChildIdle = () => { prior?.(); resolve(); };
+							}),
+						});
 						await present(transcript, child.value, (view) => events.onChildView(id, view));
 						child.start(async (call) => {
 							if (call.kind === "failed") throw call.error;
 							await present(transcript, call.value, (view) => events.onChildView(id, view));
+							updateChildRunning(call.value);
 						});
 						const approval = await connection.approvals(String(id));
 						if (approval) {
@@ -110,13 +134,31 @@ export class AgUiAdapter extends AbstractAgent {
 						failure.promise,
 					]);
 					if (idle && submission) await this.service.waitForTurn(submission);
-					events.close();
-					if (!cancelled) { emit({ type: EventType.CUSTOM, name: "loom.history_changed", value: { threadId: input.threadId } }); emit({ type: EventType.RUN_FINISHED, threadId: input.threadId, runId: input.runId }); }
+					if (idle && !cancelled) {
+						let checked = 0;
+						while (checked < childTrackers.length && !cancelled) {
+							const batch = childTrackers.slice(checked);
+							checked = childTrackers.length;
+							await Promise.race([
+								Promise.all(batch.map((child) => child.waitIdle())),
+								stream.closed.then((end) => { if ("error" in end) throw end.error; }),
+								detached.promise,
+								failure.promise,
+							]);
+						}
+					}
+					await stopWatches();
+					if (!cancelled) {
+						events.close();
+						emit({ type: EventType.CUSTOM, name: "loom.history_changed", value: { threadId: input.threadId } });
+						emit({ type: EventType.RUN_FINISHED, threadId: input.threadId, runId: input.runId });
+						terminated = true;
+					}
 				} catch (error) {
-					if (!cancelled) emit({ type: EventType.RUN_ERROR, message: formatChatError(error) });
+					await stopWatches();
+					if (!cancelled) { emit({ type: EventType.RUN_ERROR, message: formatChatError(error) }); terminated = true; }
 				} finally {
-					await approvals?.stop(); await stream?.stop();
-					for (const child of childWatches) await child.stop();
+					await stopWatches();
 					finished = true;
 					complete.resolve(); if (this.active.get(input.threadId) === handle) this.active.delete(input.threadId);
 					if (!cancelled) subscriber.complete();

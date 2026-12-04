@@ -573,3 +573,91 @@ test("native transcript paging preserves entries when a live window drops an ent
 		});
 	} finally { finish.resolve(); }
 });
+
+test("stopping while streaming a tool call or executing a specialist tool finishes without AG-UI active tool errors", { timeout: 10_000 }, async () => {
+	// 1) Stop mid-stream while the model is streaming a tool call (partial persisted with stopReason: "aborted").
+	const holdStream = Promise.withResolvers<void>();
+	const partialCommitted = Promise.withResolvers<void>();
+	try {
+		await fixture(async (host, adapter) => {
+			const session = await host.createSession();
+			const events: import("@ag-ui/core").BaseEvent[] = [];
+			adapter.threadId = session.id;
+			adapter.messages = input(session.id).messages;
+			const run = adapter.runAgent({ runId: "stop-streaming-tool" }, {
+				onEvent: ({ event }) => {
+					events.push(event);
+					if (event.type === EventType.TEXT_MESSAGE_CONTENT) partialCommitted.resolve();
+				},
+			});
+			await partialCommitted.promise;
+			// Allow the partial throttle to persist the streamed tool call chunk into pi.live before aborting.
+			await new Promise((resolve) => setTimeout(resolve, 150));
+			assert.equal(await host.stop(session.id, "stop-streaming-tool"), true);
+			await run;
+			assert.equal(events.at(-1)?.type, EventType.RUN_FINISHED);
+			assert.equal(events.filter((event) => event.type === EventType.TOOL_CALL_START).length, 0);
+			const rawMessages = (await host.getSession(session.id)).messages;
+			assert.ok(rawMessages.some((message) =>
+				message.role === "assistant" && message.stopReason === "aborted"
+				&& Array.isArray(message.content) && message.content.some((part) => part.type === "toolCall" && part.id.endsWith("/call_00_partial")),
+			), "fixture should persist an aborted partial containing the streamed tool call");
+			const stored = toAgUiMessages(rawMessages);
+			assert.equal(stored.some((message) => message.role === "assistant" && (message.toolCalls?.length ?? 0) > 0), false);
+		}, (_request, response) => {
+			response.writeHead(200, { "content-type": "text/event-stream" });
+			response.write(`data: ${JSON.stringify({ id: "tc", object: "chat.completion.chunk", model: "demo", choices: [{ index: 0, delta: { content: "Checking" }, finish_reason: null }] })}\n\n`);
+			response.write(`data: ${JSON.stringify({ id: "tc", object: "chat.completion.chunk", model: "demo", choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_00_partial", type: "function", function: { name: "search_assets", arguments: '{"query":"hi' } }] }, finish_reason: null }] })}\n\n`);
+			void holdStream.promise.then(() => { if (!response.destroyed) response.end(); });
+		});
+	} finally { holdStream.resolve(); }
+
+	// 2) Stop while a specialist child conversation is actively executing a tool call.
+	const toolEntered = Promise.withResolvers<void>();
+	const releaseTool = Promise.withResolvers<void>();
+	try {
+		await fixture(async (host, adapter) => {
+			await host.setTools([{
+				name: "fixture__slow",
+				description: "Slow tool",
+				parameters: { type: "object", properties: {} },
+				execute: async (_args, signal) => {
+					toolEntered.resolve();
+					await new Promise<void>((resolve) => {
+						if (signal?.aborted) { resolve(); return; }
+						signal?.addEventListener("abort", () => resolve(), { once: true });
+						void releaseTool.promise.then(resolve);
+					});
+					return "done";
+				},
+			}]);
+			host.setPermissionLevel("full");
+			const session = await host.createSession();
+			const events: import("@ag-ui/core").BaseEvent[] = [];
+			adapter.threadId = session.id;
+			adapter.messages = input(session.id).messages;
+			const run = adapter.runAgent({ runId: "stop-specialist-tool" }, {
+				onEvent: ({ event }) => { events.push(event); },
+			});
+			await toolEntered.promise;
+			assert.equal(await host.stop(session.id, "stop-specialist-tool"), true);
+			await run;
+			assert.equal(events.at(-1)?.type, EventType.RUN_FINISHED);
+			assert.equal(
+				events.filter((event) => event.type === EventType.TOOL_CALL_START).length,
+				events.filter((event) => event.type === EventType.TOOL_CALL_END).length,
+			);
+			assert.ok(events.some((event) => event.type === EventType.TOOL_CALL_RESULT));
+		}, (request, response) => {
+			let body = "";
+			request.setEncoding("utf8");
+			request.on("data", (chunk: string) => { body += chunk; });
+			request.on("end", () => {
+				const parsed = JSON.parse(body) as { tools?: Array<{ function: { name: string } }>; messages: Array<{ role: string }> };
+				if (parsed.messages.some((message) => message.role === "tool")) reply(response);
+				else if (parsed.tools?.some((tool) => tool.function.name === "run_create_agent")) reply(response, "run_create_agent", { goal: "Run fixture__slow" });
+				else reply(response, "fixture__slow");
+			});
+		});
+	} finally { releaseTool.resolve(); }
+});

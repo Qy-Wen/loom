@@ -90,19 +90,19 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 			]);
 			try {
 				await window.loom.stageComposerAssets(threadId, chips);
-				if (activeThread.current !== pendingEdit.threadId) {
-					editSubmitted(pendingEdit);
-					return;
-				}
-				const submitted = onSubmitMessage(contentWithPlacedAssets(text, chips));
-				editSubmitted(pendingEdit);
-				await submitted;
 			} catch (cause) {
 				editSubmitted(pendingEdit);
 				if (activeThread.current !== pendingEdit.threadId) return;
 				setAttachmentError(cause instanceof Error ? cause.message : t.chat.attachFailed);
 				onChange(text);
+				return;
 			}
+			if (activeThread.current !== pendingEdit.threadId) {
+				editSubmitted(pendingEdit);
+				return;
+			}
+			editSubmitted(pendingEdit);
+			void onSubmitMessage(contentWithPlacedAssets(text, chips));
 		})();
 	}, [pendingEdit, editSubmitted, threadId, threadReady, connecting, isRunning, compacting, onSubmitMessage, onChange, t.chat.attachFailed]);
 
@@ -236,9 +236,7 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 				const body = contentWithPlacedAssets(text, placedChips(assetPayload));
 				if (!running.current) {
 					onChange("");
-					void onSubmitMessage(body || "\u200b").catch((cause: unknown) => {
-						if (activeThread.current === threadId) setAttachmentError(cause instanceof Error ? cause.message : t.chat.attachFailed);
-					});
+					void onSubmitMessage(body || "\u200b");
 					return;
 				}
 				queuedId = crypto.randomUUID();

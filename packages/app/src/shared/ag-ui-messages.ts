@@ -63,21 +63,23 @@ function assistantStop(message: LoomTranscriptMessage): string | undefined {
 	return typeof message.stopReason === "string" ? message.stopReason : undefined;
 }
 
+function isIncompleteTerminalAssistant(message: LoomTranscriptMessage): boolean {
+	const stop = assistantStop(message);
+	return message.role === "assistant" && (stop === "error" || stop === "aborted" || stop === "deferred");
+}
+
 /** Failed or cancelled assistant rows with nothing to show. Retries persist one of these per attempt. */
 function isBlankTerminalAssistant(message: LoomTranscriptMessage): boolean {
-	const stop = assistantStop(message);
-	if (message.role !== "assistant") return false;
-	if (stop !== "error" && stop !== "aborted" && stop !== "deferred") return false;
+	if (!isIncompleteTerminalAssistant(message)) return false;
 	if (transcriptText(message.content).trim()) return false;
 	if (visibleThinking(message.content)) return false;
-	if (assistantToolCalls(message.content).length > 0) return false;
 	return true;
 }
 
 function pushAssistant(out: Message[], message: LoomTranscriptMessage, id: string): void {
 	const thinking = visibleThinking(message.content);
 	if (thinking) out.push({ id: `${id}-thinking`, role: "reasoning", content: thinking });
-	const toolCalls = assistantToolCalls(message.content);
+	const toolCalls = isIncompleteTerminalAssistant(message) ? [] : assistantToolCalls(message.content);
 	out.push({
 		id,
 		role: "assistant",

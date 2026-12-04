@@ -114,7 +114,10 @@ export function useChatStream(endpoint: AgentEndpoint, threadId: string, onHisto
 		};
 	}, [agent, report, threadId]);
 
+	const send = useCallback((content: Parameters<typeof stream.send>[0], parameters?: Parameters<typeof stream.send>[1]) => (
+		stream.send(content, parameters).catch(report)
+	), [stream.send, report]);
 	const stop = useCallback(() => { void agent.stop().catch(report); }, [agent, report]);
 	const connecting = readyAgent !== agent;
-	return { messages: stream.messages, connecting, isRunning: stream.isRunning && !connecting, send: stream.send, stop, error: stream.error ?? (failure?.agent === agent ? failure.message : null) };
+	return { messages: stream.messages, connecting, isRunning: stream.isRunning && !connecting, send, stop, error: stream.error ?? (failure?.agent === agent ? failure.message : null) };
 }

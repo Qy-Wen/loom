@@ -24,14 +24,22 @@ export function createAgUiEvents(emit: (event: object) => void, options: {
 	let submittedEntry: string | undefined;
 	const knownTools = new Set<string>();
 	const endedTools = new Set<string>();
-	const progress = new Map<string, { text: string; startedAt?: number }>();
+	const pendingGates = new Set<string>();
+	const progress = new Map<string, { name: string; text: string; startedAt?: number }>();
 	const lastEntries = new Map<number, number>();
 	const previousLive = new Map<number, LiveState>();
-	const close = () => {
+	const closeMessage = () => {
 		if (reasoningOpen) { emit({ type: EventType.REASONING_MESSAGE_END, messageId: `${messageId}-thinking` }); emit({ type: EventType.REASONING_END, messageId: `${messageId}-thinking` }); reasoningOpen = false; }
 		if (textOpen) { emit({ type: EventType.TEXT_MESSAGE_END, messageId }); textOpen = false; }
 	};
-	const resetMessage = () => { close(); messageId = temporaryMessageId(); sentText = ""; sentThinking = ""; };
+	const close = () => {
+		closeMessage();
+		for (const id of pendingGates) emit({ type: EventType.ACTIVITY_SNAPSHOT, messageId: `loom-gate-${id}`, activityType: "loom.tool_gate", content: { toolCallId: id, pending: false } });
+		pendingGates.clear();
+		for (const [id, entry] of progress) emit({ type: EventType.ACTIVITY_SNAPSHOT, messageId: `loom-tool-${id}`, activityType: "loom.tool_progress", content: { name: entry.name, text: "", hidden: true } });
+		progress.clear();
+	};
+	const resetMessage = () => { closeMessage(); messageId = temporaryMessageId(); sentText = ""; sentThinking = ""; };
 	const renderMessage = (content: readonly { type: string; text?: string; thinking?: string; redacted?: boolean }[]) => {
 		const text = content.filter((part) => part.type === "text").map((part) => part.text ?? "").join("");
 		const thinking = content.filter((part) => part.type === "thinking" && !part.redacted).map((part) => part.thinking ?? "").join("");
@@ -48,7 +56,8 @@ export function createAgUiEvents(emit: (event: object) => void, options: {
 		if (knownTools.has(id)) return;
 		knownTools.add(id);
 		emit({ type: EventType.TOOL_CALL_START, toolCallId: id, toolCallName: name, parentMessageId });
-		emit({ type: EventType.TOOL_CALL_ARGS, toolCallId: id, delta: JSON.stringify(args) });
+		emit({ type: EventType.TOOL_CALL_ARGS, toolCallId: id, delta: JSON.stringify(args ?? {}) });
+		emit({ type: EventType.TOOL_CALL_END, toolCallId: id });
 	};
 	const endTool = (id: string, name: string, entry?: EntryRecord, error = "", summary?: { isError: boolean; durationMs?: number; error?: string }) => {
 		if (endedTools.has(id)) return;
@@ -59,7 +68,6 @@ export function createAgUiEvents(emit: (event: object) => void, options: {
 		const content = entry && result
 			? toolResultContent(chatContent(result.content, id.split("/")[0]!, String(entry.id)))
 			: error || summary?.error || "";
-		emit({ type: EventType.TOOL_CALL_END, toolCallId: id });
 		emit({ type: EventType.ACTIVITY_SNAPSHOT, messageId: `loom-tool-${id}`, activityType: "loom.tool_progress", content: { name, text: "", hidden: true } });
 		emit({ type: EventType.TOOL_CALL_RESULT, messageId: String(entry?.id ?? id), toolCallId: id, role: "tool", content, ...(metadata ? { metadata } : {}) });
 		if (result?.details !== undefined) emit({ type: EventType.CUSTOM, name: "loom.tool_result", value: { toolCallId: id, toolName: name, isError: result.isError, details: result.details } });
@@ -87,11 +95,14 @@ export function createAgUiEvents(emit: (event: object) => void, options: {
 			}
 			if (message?.role === "assistant") {
 				if (!child) {
-					renderMessage(message.content); close();
+					renderMessage(message.content); closeMessage();
 					emit({ type: EventType.CUSTOM, name: "loom.adopt_entry", value: { fromId: messageId, entryId: String(entry.id) } });
 					resetMessage();
 				}
-				for (const part of message.content) if (part.type === "toolCall") startTool(toolEventId(id as ConversationId, part.id), part.name, part.arguments, String(entry.id));
+				// Aborted, errored, and deferred partials never enter a tool round or produce toolResult entries.
+				if (message.stopReason !== "aborted" && message.stopReason !== "error" && message.stopReason !== "deferred") {
+					for (const part of message.content) if (part.type === "toolCall") startTool(toolEventId(id as ConversationId, part.id), part.name, part.arguments, String(entry.id));
+				}
 			}
 			if (message?.role === "toolResult") {
 				const toolId = toolEventId(id as ConversationId, message.toolCallId);
@@ -123,7 +134,7 @@ export function createAgUiEvents(emit: (event: object) => void, options: {
 				const startedAt = slot.status === "running" ? previous?.startedAt ?? toolStartedAt?.(id as ConversationId, slot.callId) ?? Date.now() : undefined;
 				const text = slot.output ?? "";
 				if (!previous || previous.text !== text || previous.startedAt !== startedAt) {
-					progress.set(toolId, { text, startedAt });
+					progress.set(toolId, { name: slot.name, text, startedAt });
 					emit({ type: EventType.ACTIVITY_SNAPSHOT, messageId: `loom-tool-${toolId}`, activityType: "loom.tool_progress",
 						content: { toolCallId: toolId, name: slot.name, text, hidden: false, ...(startedAt === undefined ? {} : { startedAt }) } });
 				}
@@ -149,8 +160,15 @@ export function createAgUiEvents(emit: (event: object) => void, options: {
 		let pending = new Set<string>();
 		return (value: { pending: PendingToolApproval[] } | null) => {
 			const current = new Set(value?.pending.map((row) => row.toolCallId));
-			for (const row of value?.pending ?? []) { startTool(row.toolCallId, row.toolName, row.args); emit({ type: EventType.ACTIVITY_SNAPSHOT, messageId: `loom-gate-${row.toolCallId}`, activityType: "loom.tool_gate", content: { toolCallId: row.toolCallId, pending: true } }); }
-			for (const id of pending) if (!current.has(id)) emit({ type: EventType.ACTIVITY_SNAPSHOT, messageId: `loom-gate-${id}`, activityType: "loom.tool_gate", content: { toolCallId: id, pending: false } });
+			for (const row of value?.pending ?? []) {
+				startTool(row.toolCallId, row.toolName, row.args);
+				pendingGates.add(row.toolCallId);
+				emit({ type: EventType.ACTIVITY_SNAPSHOT, messageId: `loom-gate-${row.toolCallId}`, activityType: "loom.tool_gate", content: { toolCallId: row.toolCallId, pending: true } });
+			}
+			for (const id of pending) if (!current.has(id)) {
+				pendingGates.delete(id);
+				emit({ type: EventType.ACTIVITY_SNAPSHOT, messageId: `loom-gate-${id}`, activityType: "loom.tool_gate", content: { toolCallId: id, pending: false } });
+			}
 			pending = current;
 		};
 	};

@@ -88,3 +88,34 @@ test("running tool progress includes a stable timestamp even before the first ou
 	await presenter.onView(view());
 	assert.deepEqual(progress().at(-1), { name: "read", text: "", hidden: true });
 });
+
+test("tool call framing closes on start, skips aborted partial tool calls, and close clears lingering progress/gates", async () => {
+	const output: Array<Record<string, unknown>> = [];
+	const presenter = createAgUiEvents((event) => output.push(event as Record<string, unknown>), {
+		threadId: "1", submit: true, replay: false, watchChild: async () => {},
+	});
+	await presenter.onView(view());
+	const abortedAssistant = fauxAssistantMessage([
+		{ type: "text", text: "Trying to read" },
+		{ type: "toolCall", id: "partial-call", name: "read", arguments: { path: "a.md" } },
+	]);
+	await presenter.onView(view([{
+		id: 2 as EntryId, conversationId: 1 as ConversationId, kind: "pi.assistant",
+		model: [{ ...abortedAssistant, stopReason: "aborted" }],
+	}]));
+	assert.deepEqual(output.filter((event) => event.type === EventType.TOOL_CALL_START), []);
+
+	const showApprovals = presenter.approvals();
+	showApprovals({ pending: [{ toolCallId: "1/live-call", toolName: "bash", args: { command: "echo hi" } }] });
+	await presenter.onView(view([], { tools: [{ callId: "live-call", name: "bash", status: "running", output: "hi" }] }));
+	const toolStarts = output.filter((event) => event.type === EventType.TOOL_CALL_START).map((event) => event.toolCallId);
+	const toolEnds = output.filter((event) => event.type === EventType.TOOL_CALL_END).map((event) => event.toolCallId);
+	assert.deepEqual(toolStarts, ["1/live-call"]);
+	assert.deepEqual(toolEnds, ["1/live-call"]);
+
+	presenter.close();
+	const gates = output.filter((event) => event.activityType === "loom.tool_gate").map((event) => event.content);
+	assert.deepEqual(gates.at(-1), { toolCallId: "1/live-call", pending: false });
+	const progress = output.filter((event) => event.activityType === "loom.tool_progress").map((event) => event.content);
+	assert.deepEqual(progress.at(-1), { name: "bash", text: "", hidden: true });
+});

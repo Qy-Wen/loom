@@ -134,6 +134,31 @@ test("toAgUiMessages drops failed attempts once a reply arrives", () => {
 	);
 });
 
+test("toAgUiMessages ignores unexecuted tool calls on aborted or errored partials", () => {
+	const messages = toAgUiMessages([
+		{ id: "u1", role: "user", content: "read it" },
+		{
+			id: "a1",
+			role: "assistant",
+			stopReason: "aborted",
+			content: [
+				{ type: "text", text: "Checking now" },
+				{ type: "toolCall", id: "call-1", name: "read", arguments: { path: "notes.md" } },
+			],
+		},
+		{
+			id: "a2",
+			role: "assistant",
+			stopReason: "aborted",
+			content: [{ type: "toolCall", id: "call-2", name: "bash", arguments: { command: "ls" } }],
+		},
+	]);
+	assert.equal(messages.length, 2);
+	assert.equal(messages[1]?.role, "assistant");
+	assert.equal(messages[1]?.content, "Checking now");
+	assert.equal(messages[1]?.role === "assistant" ? messages[1].toolCalls : undefined, undefined);
+});
+
 test("adoption renames both answer and reasoning without touching other rows", () => {
 	const live = [{ id: "temporary-thinking", role: "reasoning" as const, content: "thinking" }, { id: "temporary", role: "assistant" as const, content: "answer" }, { id: "user", role: "user" as const, content: "same text" }];
 	const adopted = adoptMessageId(live, "temporary", "saved")!;
