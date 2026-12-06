@@ -813,6 +813,22 @@
 	-webkit-user-select: all;
 }
 
+.session-inline-input [data-chip-selected] {
+	background: var(--lm-surface-accent-strong);
+	outline: 1px solid var(--lm-border-accent);
+	outline-offset: -1px;
+}
+
+.session-inline-input [data-chip-selected] ::selection {
+	background: transparent;
+}
+
+@media (forced-colors: active) {
+	.session-inline-input [data-chip-selected] {
+		outline-color: Highlight;
+	}
+}
+
 .session-skill-chip code {
 	min-inline-size: 0;
 	overflow: hidden;

@@ -8,6 +8,12 @@ import { handleInlineNavigationKey, insertInlineNewline, insertInlineText, norma
 
 type SlashOption = { value: string; label: string; disabled?: boolean };
 
+function syncChipSelection(editor: HTMLElement, selection: Selection | null): void {
+	const range = selection && !selection.isCollapsed ? selection.getRangeAt(0) : null;
+	const chips = editor.querySelectorAll(range ? "[data-reference-key], [data-skill-command]" : "[data-chip-selected]");
+	for (const chip of chips) chip.toggleAttribute("data-chip-selected", range?.intersectsNode(chip) ?? false);
+}
+
 export function ComposerTextArea({ value, onChange, compactAvailable, compactDisabled, onCompact }: {
 	value: string;
 	onChange: (value: string) => void;
@@ -60,12 +66,17 @@ export function ComposerTextArea({ value, onChange, compactAvailable, compactDis
 		const editor = editorRef.current;
 		if (!focused || !editor) return;
 		const doc = editor.ownerDocument;
-		const syncCaret = () => {
-			if (!composing.current && doc.activeElement === editor) setPrefix(slashAtCaret(editor)?.prefix ?? null);
+		const syncSelection = () => {
+			const active = doc.activeElement === editor;
+			syncChipSelection(editor, active ? doc.getSelection() : null);
+			if (active && !composing.current) setPrefix(slashAtCaret(editor)?.prefix ?? null);
 		};
-		doc.addEventListener("selectionchange", syncCaret);
-		syncCaret();
-		return () => doc.removeEventListener("selectionchange", syncCaret);
+		doc.addEventListener("selectionchange", syncSelection);
+		syncSelection();
+		return () => {
+			doc.removeEventListener("selectionchange", syncSelection);
+			syncChipSelection(editor, null);
+		};
 	}, [focused]);
 	useEffect(() => {
 		if (!showCommands) {

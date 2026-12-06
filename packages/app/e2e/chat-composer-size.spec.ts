@@ -63,7 +63,7 @@ test("newline shortcuts move the caret to the next line of an empty chat editor"
 	}
 });
 
-test("caret can move to the left of an asset or skill chip on line two after an empty first line", async ({ loomPage: page, electronApp }) => {
+test("asset and skill chips highlight when selected and keep a caret stop on the left", async ({ loomPage: page, electronApp }) => {
 	test.skip(!electronApp, "isolated Electron required");
 	const editor = page.getByTestId("chat-composer-editor");
 	const imageData = (await readFile(imageFixture)).toString("base64");
@@ -86,8 +86,15 @@ test("caret can move to the left of an asset or skill chip on line two after an 
 		transfer.items.add(file);
 		element.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
 	}, imageData);
-	await expect(editor.locator("[data-asset-id]")).toHaveCount(1);
+	const assetChip = editor.locator("[data-asset-id]");
+	await expect(assetChip).toHaveCount(1);
 	await expect.poll(lineTexts).toEqual(["<br>", "[chip]"]);
+	const assetBackground = await assetChip.evaluate((chip) => getComputedStyle(chip).backgroundColor);
+	await editor.press("Shift+ArrowLeft");
+	await expect(assetChip).toHaveAttribute("data-chip-selected", "");
+	await expect(assetChip).not.toHaveCSS("background-color", assetBackground);
+	await editor.press("ArrowRight");
+	await expect(assetChip).toHaveCSS("background-color", assetBackground);
 
 	// One ArrowLeft lands to the left of the chip on line 2; typing inserts there and Backspace leaves no stray <br>.
 	await editor.press("ArrowLeft");
@@ -96,9 +103,16 @@ test("caret can move to the left of an asset or skill chip on line two after an 
 	await editor.press("Backspace");
 	await expect.poll(lineTexts).toEqual(["<br>", "[chip]"]);
 
-	// Clicking just to the left of the chip on line 2 also lands on line 2 before the chip.
-	const chipBox = (await editor.locator("[data-asset-id]").boundingBox())!;
-	await page.mouse.click(chipBox.x - 2, chipBox.y + chipBox.height / 2);
+	// Dragging across the chip selects it. Clicking back on the left clears the selection.
+	const chipBox = (await assetChip.boundingBox())!;
+	const chipMidY = chipBox.y + chipBox.height / 2;
+	await page.mouse.move(chipBox.x - 2, chipMidY);
+	await page.mouse.down();
+	await page.mouse.move(chipBox.x + chipBox.width + 6, chipMidY, { steps: 8 });
+	await page.mouse.up();
+	await expect(assetChip).toHaveAttribute("data-chip-selected", "");
+	await page.mouse.click(chipBox.x - 2, chipMidY);
+	await expect(assetChip).toHaveCSS("background-color", assetBackground);
 	await page.keyboard.type("C");
 	await expect.poll(lineTexts).toEqual(["<br>", "C[chip]"]);
 	await editor.press("Backspace");
@@ -151,8 +165,15 @@ test("caret can move to the left of an asset or skill chip on line two after an 
 	await page.keyboard.type("/brand");
 	await expect(page.getByRole("option", { name: /\/brand-voice/ })).toBeVisible();
 	await editor.press("Enter");
-	await expect(editor.locator(".session-skill-chip")).toHaveCount(1);
+	const skillChip = editor.locator(".session-skill-chip");
+	await expect(skillChip).toHaveCount(1);
 	await expect.poll(lineTexts).toEqual(["<br>", "[chip] "]);
+	const skillBackground = await skillChip.evaluate((chip) => getComputedStyle(chip).backgroundColor);
+	await editor.press("ControlOrMeta+a");
+	await expect(skillChip).toHaveAttribute("data-chip-selected", "");
+	await expect(skillChip).not.toHaveCSS("background-color", skillBackground);
+	await editor.press("ArrowRight");
+	await expect(skillChip).toHaveCSS("background-color", skillBackground);
 
 	await editor.press("ArrowLeft");
 	await editor.press("ArrowLeft");
