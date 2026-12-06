@@ -590,10 +590,6 @@
 	padding-bottom: var(--lm-space-4);
 }
 
-.media-frame:not(:hover):not(:focus-within) > .media-transport:not(.is-paused) {
-	display: none;
-}
-
 .media-transport-row,
 .media-transport-group {
 	display: flex;

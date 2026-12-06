@@ -352,7 +352,7 @@ function VideoTransport({ video, actions = null }: { video: HTMLVideoElement; ac
 	const muteLabel = clock.muted || clock.volume === 0 ? t.preview.unmute : t.preview.mute;
 	const fullscreenLabel = clock.fullscreen ? t.preview.exitFullscreen : t.preview.fullscreen;
 	return (
-		<div className={`media-transport${clock.paused ? " is-paused" : ""}`} data-zoom-ui="">
+		<div className="media-transport" data-zoom-ui="">
 			<input
 				className="media-seek"
 				style={{ "--media-fill": `${clock.duration > 0 ? (Math.min(clock.time, clock.duration) / clock.duration) * 100 : 0}%` } as CSSProperties}
