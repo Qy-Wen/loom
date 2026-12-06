@@ -6,7 +6,7 @@ import { useOpenReference } from "./asset-open.tsx";
 import { AgentPermissionSelect } from "./agent-permission.tsx";
 import { ChatModelSelect } from "./chat-model-select.tsx";
 import { editableText } from "./chat-content.ts";
-import { paintInlineEditor, readInlineEditor } from "./inline-asset-text.tsx";
+import { handleInlineNavigationKey, insertInlineNewline, insertInlineText, normalizeInlineAfterDelete, paintInlineEditor, placeCaretAtEnd, readInlineEditor } from "./inline-asset-text.tsx";
 
 export function HistoryMessageEditor({ text, assets, model, busy, error, onCancel, onSend }: {
 	text: string;
@@ -27,11 +27,7 @@ export function HistoryMessageEditor({ text, assets, model, busy, error, onCance
 		if (!element) return;
 		paintInlineEditor(element, text, assets, openReference, { remove: t.common.remove, removeNamed: t.chat.removeNamed });
 		element.focus({ preventScroll: true });
-		const range = document.createRange();
-		range.selectNodeContents(element);
-		range.collapse(false);
-		window.getSelection()?.removeAllRanges();
-		window.getSelection()?.addRange(range);
+		placeCaretAtEnd(element);
 		// The editor owns its DOM after opening; history refreshes must not replace the draft.
 		// eslint-disable-next-line react-hooks/exhaustive-deps
 	}, []);
@@ -58,20 +54,24 @@ export function HistoryMessageEditor({ text, assets, model, busy, error, onCance
 					aria-disabled={busy}
 					contentEditable={!busy}
 					suppressContentEditableWarning
-					onInput={(event) => setDraft(readInlineEditor(event.currentTarget))}
+					onInput={(event) => {
+						normalizeInlineAfterDelete(event.currentTarget, (event.nativeEvent as InputEvent).inputType);
+						setDraft(readInlineEditor(event.currentTarget));
+					}}
 					onPaste={(event) => {
 						const pasted = event.clipboardData.getData("text/plain");
 						if (!pasted) return;
 						event.preventDefault();
-						document.execCommand("insertText", false, pasted);
+						insertInlineText(event.currentTarget, pasted);
 					}}
 					onKeyDown={(event) => {
 						if (isImeComposing(event.nativeEvent)) return;
 						if (event.key === "Escape") { event.preventDefault(); if (!busy) onCancel(); return; }
-						if (event.key !== "Enter" || event.shiftKey) return;
+						if (handleInlineNavigationKey(event.currentTarget, event)) return;
+						if (event.key !== "Enter") return;
 						event.preventDefault();
-						if (!event.altKey && (event.ctrlKey || event.metaKey)) {
-							event.currentTarget.ownerDocument.execCommand("insertLineBreak");
+						if (event.shiftKey || (!event.altKey && (event.ctrlKey || event.metaKey))) {
+							insertInlineNewline(event.currentTarget);
 							return;
 						}
 						if (!event.repeat) event.currentTarget.closest("form")?.requestSubmit();

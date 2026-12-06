@@ -126,6 +126,8 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 				const activate = () => {
 					const current = editorRef.current;
 					if (!current?.isConnected) return;
+					const selection = current.ownerDocument.getSelection();
+					if (document.activeElement === current && selection && selection.rangeCount > 0 && selection.focusNode && current.contains(selection.focusNode)) return;
 					const node = chip && current.contains(chip)
 						? chip
 						: current.querySelector(`[data-reference-key="${CSS.escape(key)}"]`);
@@ -303,6 +305,8 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 		const activate = () => {
 			const current = editorRef.current;
 			if (!current?.isConnected || !last) return;
+			const selection = current.ownerDocument.getSelection();
+			if (document.activeElement === current && selection && selection.rangeCount > 0 && selection.focusNode && current.contains(selection.focusNode)) return;
 			const node = current.querySelector(`[data-reference-key="${CSS.escape(referenceKey(last))}"]`);
 			focusInlineEditor(current, node);
 		};

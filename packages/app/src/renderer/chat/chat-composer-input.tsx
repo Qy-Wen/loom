@@ -4,7 +4,7 @@ import { composerLayoutText } from "@loom/agent/composer-asset";
 import type { LibrarySkillSummary } from "../../shared/ipc.ts";
 import { useLocale } from "../locale.tsx";
 import { ComposerActionsContext } from "./chat-context.ts";
-import { paintInlineEditor, placeSkillChip, readInlineEditor, slashAtCaret, type ChipLabels } from "./inline-asset-text.tsx";
+import { handleInlineNavigationKey, insertInlineNewline, insertInlineText, normalizeInlineAfterDelete, paintInlineEditor, placeSkillChip, readInlineEditor, slashAtCaret, type ChipLabels } from "./inline-asset-text.tsx";
 
 type SlashOption = { value: string; label: string; disabled?: boolean };
 
@@ -131,10 +131,11 @@ export function ComposerTextArea({ value, onChange, compactAvailable, compactDis
 				}
 			}
 		}
-		if (key !== "Enter" || event.shiftKey) return;
+		if (handleInlineNavigationKey(event.currentTarget, event)) return;
+		if (key !== "Enter") return;
 		event.preventDefault();
-		if (!event.altKey && (event.ctrlKey || event.metaKey)) {
-			event.currentTarget.ownerDocument.execCommand("insertLineBreak");
+		if (event.shiftKey || (!event.altKey && (event.ctrlKey || event.metaKey))) {
+			insertInlineNewline(event.currentTarget);
 			return;
 		}
 		if (!event.repeat) event.currentTarget.closest("form")?.requestSubmit();
@@ -164,6 +165,7 @@ export function ComposerTextArea({ value, onChange, compactAvailable, compactDis
 				}}
 				onInput={(event) => {
 					const editor = event.currentTarget;
+					normalizeInlineAfterDelete(editor, (event.nativeEvent as InputEvent).inputType);
 					const empty = !readInlineEditor(editor);
 					editor.dataset.empty = empty ? "true" : "false";
 					actionsRef.current?.syncAssets();
@@ -189,7 +191,7 @@ export function ComposerTextArea({ value, onChange, compactAvailable, compactDis
 					const pasted = event.clipboardData.getData("text/plain");
 					if (!pasted) return;
 					event.preventDefault();
-					document.execCommand("insertText", false, pasted);
+					insertInlineText(event.currentTarget, pasted);
 				}}
 				onKeyDown={onKeyDown}
 			/>
