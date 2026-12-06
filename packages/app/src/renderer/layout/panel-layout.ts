@@ -13,6 +13,8 @@ export interface PanelRegistration {
 	initialJoin?: readonly PanelId[];
 	/** Applied once, when first shown. Saved user placement always wins. */
 	firstOpen?: { place: PanelPlace; join?: readonly PanelId[] };
+	/** Set to false to keep the current tab selected when this panel becomes visible. */
+	activateOnShow?: boolean;
 }
 
 export interface PanelSlot {
@@ -182,16 +184,42 @@ export function movePanel(state: PanelLayoutState, move: PanelMove, drop: PanelD
 	return { ...base, slots: [...slots, { ...moving, place: drop.place }] };
 }
 
-export function focusPanel(state: PanelLayoutState, id: PanelId, registrations: readonly PanelRegistration[]): PanelLayoutState {
-	const registration = registrations.find((panel) => panel.id === id);
+function selectPanel(state: PanelLayoutState, id: PanelId): PanelLayoutState {
+	return { ...state, slots: state.slots.map((slot) => slot.tabs.includes(id) ? { ...slot, active: id } : slot) };
+}
+
+function openPanel(state: PanelLayoutState, id: PanelId, registrations: readonly PanelRegistration[]): PanelLayoutState {
+	if (state.opened.includes(id)) return state;
+	const initial = registrations.find((panel) => panel.id === id)?.firstOpen;
 	let next = state;
-	if (registration?.firstOpen && !state.opened.includes(id)) {
-		const initial = registration.firstOpen;
+	if (initial) {
 		const targetId = initial.join?.find((candidate) => registrations.some((panel) => panel.id === candidate && panel.visible) && slotFor(state, candidate)?.place.mode === initial.place.mode);
 		const target = targetId && slotFor(state, targetId);
 		next = movePanel(state, { kind: "panel", id }, target ? { kind: "join", target: target.id } : { kind: "place", place: initial.place });
+		const selected = target ? activeTab(target, registrations) : undefined;
+		if (selected) next = selectPanel(next, selected);
 	}
-	return { ...next, opened: unique([...next.opened, id]), slots: next.slots.map((slot) => slot.tabs.includes(id) ? { ...slot, active: id } : slot) };
+	return { ...next, opened: [...next.opened, id] };
+}
+
+export function focusPanel(state: PanelLayoutState, id: PanelId, registrations: readonly PanelRegistration[]): PanelLayoutState {
+	return selectPanel(openPanel(state, id, registrations), id);
+}
+
+export function syncVisiblePanels(state: PanelLayoutState, registrations: readonly PanelRegistration[]): PanelLayoutState {
+	let next = state;
+	for (const panel of registrations) {
+		if (panel.visible && !next.opened.includes(panel.id)) {
+			next = panel.activateOnShow === false ? openPanel(next, panel.id, registrations) : focusPanel(next, panel.id, registrations);
+		}
+		if (!panel.visible && panel.activateOnShow === false) {
+			const slot = slotFor(next, panel.id);
+			if (slot?.active !== panel.id) continue;
+			const fallback = activeTab(slot, registrations);
+			if (fallback) next = selectPanel(next, fallback);
+		}
+	}
+	return next;
 }
 
 export function reorderTabs(slot: PanelSlot, visible: readonly PanelId[], ordered: readonly PanelId[]): PanelSlot {

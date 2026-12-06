@@ -91,6 +91,7 @@ test("Markdown section folds respect heading levels and reveal navigation target
 	await expect(editor.getByRole("heading", { name: "Next section", exact: true })).toHaveCount(1);
 	await page.getByRole("button", { name: "Reading mode", exact: true }).click();
 	await expect(parent).toHaveAttribute("aria-expanded", "false");
+	await page.locator('button[data-tab="outline"]').click();
 	const outline = page.getByRole("navigation", { name: "Outline" });
 	await outline.getByRole("button", { name: "Detail", exact: true }).click();
 	await expect(parent).toHaveAttribute("aria-expanded", "true");

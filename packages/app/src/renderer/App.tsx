@@ -394,12 +394,9 @@ export function App(): React.JSX.Element {
 			onCreateRelation={createRelation} onRemoveRelation={removeRelation}
 		/> },
 		{ id: "grade", visible: gradeVisible, title: t.grade.panel, firstOpen: { place: { mode: "dock" }, join: ["details", "agent"] }, render: () => <div className="grade-panel-host" ref={setGradeHost} /> },
-		{ id: "outline", visible: outlineVisible, title: t.preview.outline, firstOpen: { place: { mode: "dock" }, join: ["details", "agent"] }, render: () => <div className="markdown-outline-host" ref={setOutlineHost} /> },
+		{ id: "outline", visible: outlineVisible, title: t.preview.outline, firstOpen: { place: { mode: "dock" }, join: ["details", "agent"] }, activateOnShow: false, render: () => <div className="markdown-outline-host" ref={setOutlineHost} /> },
 	];
 	const panels = usePanelLayout(shellRef, panelViews);
-	useEffect(() => {
-		if (outlineVisible) panels.focus("outline");
-	}, [outlineVisible]);
 	useEffect(() => {
 		setGradingAssetId((current) => current === viewedAsset?.assetId ? current : null);
 	}, [viewedAsset?.assetId]);

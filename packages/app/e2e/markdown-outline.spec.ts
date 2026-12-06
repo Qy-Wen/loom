@@ -2,12 +2,51 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "./loom.ts";
 
+test("opening and switching to Markdown keeps the current sidebar panel selected", async ({ loomPage: page, electronApp }) => {
+	test.skip(!electronApp, "isolated Electron required");
+	const root = () => page.evaluate(async () => (await window.loom.getLibrarySnapshot()).rootPath);
+	await expect.poll(root).toBeTruthy();
+	const folder = (await root())!;
+	await Promise.all([
+		writeFile(join(folder, "Plain.txt"), "Plain text"),
+		writeFile(join(folder, "Note.md"), "# Note heading\n"),
+	]);
+	const open = (filename: string) => page.locator(".library-sidebar .asset-row").filter({ hasText: filename }).click({ button: "middle" });
+	const fileTab = (name: string) => page.getByRole("tab", { name, exact: true });
+	const detailTab = page.locator('button[data-tab="details"]');
+	const agentTab = page.locator('button[data-tab="agent"]');
+	const outlineTab = page.locator('button[data-tab="outline"]');
+	const active = /\bactive\b/;
+
+	await open("Plain.txt");
+	await detailTab.click();
+	await open("Note.md");
+	await expect(outlineTab).toBeVisible();
+	await expect(detailTab).toHaveClass(active);
+
+	await fileTab("Plain.txt").click();
+	await agentTab.click();
+	await fileTab("Note.md").click();
+	await expect(outlineTab).toBeVisible();
+	await expect(agentTab).toHaveClass(active);
+	await outlineTab.click();
+	await expect(page.getByRole("button", { name: "Note heading", exact: true })).toBeVisible();
+
+	await fileTab("Plain.txt").click();
+	await expect(outlineTab).toHaveCount(0);
+	await expect(agentTab).toHaveClass(active);
+	await fileTab("Note.md").click();
+	await expect(outlineTab).toBeVisible();
+	await expect(agentTab).toHaveClass(active);
+});
+
 test("holding an outline heading keeps the editor focused until the jump", async ({ loomPage: page, electronApp }) => {
 	test.skip(!electronApp, "isolated Electron required");
 	const root = () => page.evaluate(async () => (await window.loom.getLibrarySnapshot()).rootPath);
 	await expect.poll(root).toBeTruthy();
 	await writeFile(join((await root())!, "Focus.md"), "# First heading\n\n## Second heading\n");
 	await page.locator(".library-sidebar .asset-row").filter({ hasText: "Focus.md" }).click();
+	await page.locator('button[data-tab="outline"]').click();
 
 	const editor = page.getByRole("textbox", { name: "Edit Focus.md" });
 	const firstHeading = editor.locator('[data-heading="first heading"]');
@@ -51,8 +90,10 @@ test("the Markdown outline tracks headings across the full document and through 
 	]);
 	const open = (filename: string) => page.locator(".library-sidebar .asset-row").filter({ hasText: filename }).click();
 	const outline = page.getByRole("navigation", { name: "Outline" });
+	const outlineTab = page.locator('button[data-tab="outline"]');
 	await expect(outline).toHaveCount(0);
 	await open("Outline.MD");
+	await outlineTab.click();
 	await expect(outline.getByRole("button", { name: "Overview", exact: true })).toBeVisible();
 	await expect(outline.getByRole("button", { name: "Another part", exact: true })).toBeVisible();
 	await expect(outline.getByRole("button", { name: /Code example|Metadata/ })).toHaveCount(0);
@@ -90,17 +131,18 @@ test("the Markdown outline tracks headings across the full document and through 
 	await open("Plain.txt");
 	await expect(outline).toHaveCount(0);
 	await open("Outline.MD");
-	await expect(details).toHaveCount(2);
 	await page.locator('button[data-tab="details"]').press("Enter");
 	await expect(outline).toBeHidden();
-	await page.locator('button[data-tab="outline"]').press("Enter");
-	await expect(outline).toBeVisible();
+	await outlineTab.press("Enter");
+	await expect(details.first()).toBeVisible();
+	await expect(details).toHaveCount(2);
 
 	await page.getByRole("button", { name: "Icons", exact: true }).click();
 	const tile = page.locator(".browser-tile").filter({ hasText: "Outline.MD" });
 	await tile.click();
 	await expect(outline).toHaveCount(0);
 	await tile.dblclick();
+	await outlineTab.click();
 	await expect(outline).toBeVisible();
 	await page.keyboard.press("Escape");
 	await expect(outline).toHaveCount(0);
@@ -109,6 +151,7 @@ test("the Markdown outline tracks headings across the full document and through 
 	await page.reload();
 	await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
 	await tile.dblclick();
+	await outlineTab.click();
 	const chineseOutline = page.getByRole("navigation", { name: "大纲" });
 	await expect(chineseOutline.getByRole("button", { name: "Overview 的子标题" })).toBeVisible();
 });

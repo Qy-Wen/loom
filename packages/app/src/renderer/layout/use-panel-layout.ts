@@ -3,7 +3,7 @@ import { bottomBand, clampFloat, dockSplitEdge, MIN_PANEL_HEIGHT, pointerDocks, 
 import { readPanelLayoutRect, usePanelLayoutMotion } from "./use-panel-layout-motion.ts";
 import {
 	activeTab, extractPanel, focusPanel, movePanel, PANEL_LAYOUT_KEY, readPanelLayout,
-	reconcilePanels, relativeRect, reorderTabs, resizeSlots, slotFor, slotWeights, visibleTabs,
+	reconcilePanels, relativeRect, reorderTabs, resizeSlots, slotFor, slotWeights, syncVisiblePanels, visibleTabs,
 	type PanelDrop, type PanelId, type PanelLayoutState, type PanelMove, type PanelRegistration, type PanelRegion, type PanelSlot,
 } from "./panel-layout.ts";
 export type { PanelId, PanelRegistration } from "./panel-layout.ts";
@@ -62,8 +62,7 @@ export function usePanelLayout(shellRef: RefObject<HTMLDivElement | null>, regis
 	useEffect(() => { update(reconcilePanels(stateRef.current, registrationsRef.current)); }, [ids]);
 	const shownIds = registrations.filter((panel) => panel.visible).map((panel) => panel.id).join("\0");
 	useEffect(() => {
-		let next = stateRef.current;
-		for (const panel of registrationsRef.current) if (panel.visible && !next.opened.includes(panel.id)) next = focusPanel(next, panel.id, registrationsRef.current);
+		const next = syncVisiblePanels(stateRef.current, registrationsRef.current);
 		if (next !== stateRef.current) update(next);
 	}, [shownIds]);
 	useEffect(() => { localStorage.setItem(PANEL_LAYOUT_KEY, JSON.stringify(state)); }, [state]);
