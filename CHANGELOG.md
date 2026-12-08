@@ -4,7 +4,17 @@
 
 ## [Unreleased]
 
+## [v0.2.3]
+
+- Each library keeps its own standing instructions. They are saved in that library and apply only there.
+- Open a Markdown outline and jump to a heading.
+- Collapse Markdown sections, and choose which heading level starts collapsed. Folds stay in place when the file changes outside the editor.
 - Press Ctrl+Enter or Command+Enter to add a line while editing an earlier chat message.
+- Selected files in the composer stay highlighted, and the caret can move past them.
+- A reply still links to a library file when the reference is written on one line.
+- The video playback bar stays visible while a video plays.
+- Opening a Markdown note keeps the current sidebar selection.
+- The Agent keeps existing Markdown links and embeds when it rewrites the surrounding text.
 
 ## [v0.2.2]
 
