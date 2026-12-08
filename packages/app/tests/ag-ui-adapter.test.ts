@@ -43,7 +43,14 @@ test("main and create agents receive Loom Markdown authoring instructions", { ti
 		for (const role of ["main", "create"]) {
 			const prompt = prompts.get(role);
 			assert.ok(prompt, `missing ${role} agent prompt`);
-			for (const text of ["`[[notes/Brief]]`", "`![[notes/Brief]]`", "`![[images/cover.png]]`", "from the library root", "Preserve existing wiki links and embeds"]) {
+			for (const text of [
+				"`[[path/to/file.ext]]`",
+				"`![[path/to/file.ext]]`",
+				"`![[notes/Brief#Overview]]`",
+				"`![[diagrams/architecture.html]]`",
+				"from the library root",
+				"Preserve existing links and embeds exactly as written unless the user asks to change them, even when rewriting the surrounding sentence or paragraph.",
+			]) {
 				assert.ok(prompt.includes(text), `${role} agent prompt should include ${text}`);
 			}
 		}
