@@ -22,8 +22,9 @@ export function ComposerTextArea({ value, onChange, compactAvailable, compactDis
 	onCompact: () => void;
 }) {
 	const { t } = useLocale();
-	const chipLabels = useRef<ChipLabels>({ remove: t.common.remove, removeNamed: t.chat.removeNamed });
-	chipLabels.current = { remove: t.common.remove, removeNamed: t.chat.removeNamed };
+	const labels = { remove: t.common.remove, removeNamed: t.chat.removeNamed, selectionLines: t.chat.selectionLines };
+	const chipLabels = useRef<ChipLabels>(labels);
+	chipLabels.current = labels;
 	const actions = useContext(ComposerActionsContext);
 	const editorRef = useRef<HTMLDivElement>(null);
 	const composing = useRef(false);

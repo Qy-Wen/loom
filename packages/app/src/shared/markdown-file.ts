@@ -1,4 +1,7 @@
+import type { TextSelectionAttachment } from "@loom/agent";
 import { TEXT_FILE_EDIT_LIMIT_BYTES } from "./text-file.ts";
+
+export type MarkdownTextSelection = Pick<TextSelectionAttachment, "text" | "startLine" | "endLine">;
 
 export const MARKDOWN_DEFAULT_FOLD_LEVELS = [1, 2, 3, 4, 5, 6] as const;
 export type MarkdownDefaultFoldLevel = 0 | (typeof MARKDOWN_DEFAULT_FOLD_LEVELS)[number];

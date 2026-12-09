@@ -108,12 +108,13 @@ export interface CanvasContextState {
 	canLocate: boolean;
 }
 export type EditorClipboardAction = "cut" | "copy" | "paste";
-export type EditorContextAction = EditorClipboardAction | "undo" | "redo" | "select_all";
+export type EditorContextAction = EditorClipboardAction | "undo" | "redo" | "select_all" | "add_to_chat";
 export interface EditorContextState {
 	readOnly: boolean;
 	canUndo: boolean;
 	canRedo: boolean;
 	canCopy: boolean;
+	canAddToChat?: boolean;
 }
 export const markdownFormats = {
 	inline: ["bold", "italic", "strikethrough", "inlineCode"],

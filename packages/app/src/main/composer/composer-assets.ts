@@ -36,6 +36,7 @@ export function composerAssetsAtSend(
 		const asset = byId.get(chip.assetId);
 		if (!asset) return chip;
 		if (!isRelativeLibraryPath(asset.relativePath)) return chip;
+		if (chip.type === "text_selection") return { ...chip, path: asset.relativePath };
 		if (!ASSET_TYPES.has(asset.type)) return chip;
 		if (asset.relativePath === chip.path && asset.type === chip.assetType) return chip;
 		return {

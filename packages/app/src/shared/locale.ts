@@ -448,6 +448,7 @@ export const messages = defineLocale(
 			thinkingLevels: { off: "Off", minimal: "Minimal", low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" },
 			modelChangeFailed: "Could not change the model. It may be busy.",
 			removeNamed: (label: string) => `Remove ${label}`,
+			selectionLines: (start: number, end: number) => start === end ? `Line ${start}` : `Lines ${start}–${end}`,
 		},
 		fileSearch: {
 			search: "Search library files",
@@ -1363,6 +1364,7 @@ export const messages = defineLocale(
 			thinkingLevels: { off: "关闭", minimal: "最低", low: "低", medium: "中", high: "高", xhigh: "超高", max: "最高" },
 			modelChangeFailed: "无法切换模型，会话可能正忙。",
 			removeNamed: (label) => `移除 ${label}`,
+			selectionLines: (start, end) => start === end ? `第 ${start} 行` : `第 ${start}–${end} 行`,
 		},
 		fileSearch: {
 			search: "搜索资产库文件",

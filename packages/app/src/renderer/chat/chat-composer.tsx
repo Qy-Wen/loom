@@ -37,8 +37,9 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 }) {
 	const [value, onChange] = useState("");
 	const { t } = useLocale();
-	const chipLabels = useRef<ChipLabels>({ remove: t.common.remove, removeNamed: t.chat.removeNamed });
-	chipLabels.current = { remove: t.common.remove, removeNamed: t.chat.removeNamed };
+	const labels = { remove: t.common.remove, removeNamed: t.chat.removeNamed, selectionLines: t.chat.selectionLines };
+	const chipLabels = useRef<ChipLabels>(labels);
+	chipLabels.current = labels;
 	const { threadId, branch, runError, pendingEdit, editSubmitted, composerAttach, onComposerAttachApplied, draftRequest, draftApplied, stored, transcript, usage, model, onModelChanged } = useChatSession();
 	const { messages: visible, connecting, threadReady } = useContext(ChatViewContext);
 	const [queued, setQueued] = useState<QueuedFollowUp[]>([]);
@@ -395,7 +396,7 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 				const id = node.dataset.referenceKey;
 				if (!id || seen.has(id)) continue;
 				seen.add(id);
-				const known = lookupComposerAsset(id);
+				const known = node.dataset.textSelection ? assetRefBlocks(node.dataset.textSelection)[0] : lookupComposerAsset(id);
 				if (known) next.push(known);
 			}
 			setAssets(next);

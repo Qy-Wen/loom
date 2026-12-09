@@ -1,6 +1,6 @@
 import { undo, redo, undoDepth, redoDepth } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
-import type { StateEffectType } from "@codemirror/state";
+import type { StateEffectType, Text } from "@codemirror/state";
 import { EditorView, WidgetType } from "@codemirror/view";
 import type { AssetLookup } from "@loom/core/references";
 import { EMBED_IMAGE_SELECTOR, EMBED_LINK_SELECTOR } from "./embed-renderers.ts";
@@ -8,6 +8,7 @@ import { focusAfterBlock } from "./live-block-caret.ts";
 import { pressedReference } from "./live-reference.ts";
 import { renderInlineMarkdown } from "./markdown.ts";
 import type { EditorClipboardAction, MarkdownContextAction, TableContextAction, TableContextState } from "../../../shared/ipc.ts";
+import type { MarkdownTextSelection } from "../../../shared/markdown-file.ts";
 import { appendColumn, appendRow, cellChange, cellTexts, clearCells, escapeCell, insertColumn, insertRow, parseTable, moveColumn, moveRow, rectText, removeColumn, pasteCells, removeRow, setAlign, type CellRect, type ParsedTable, type TableAlign } from "./table.ts";
 
 /**
@@ -19,6 +20,7 @@ import { appendColumn, appendRow, cellChange, cellTexts, clearCells, escapeCell,
 export interface TableHooks {
 	/** Opens a library file from a link in a cell. */
 	openAsset(assetId: string, anchor: string | undefined): void;
+	addToChat?: (selection: MarkdownTextSelection) => void;
 	/** Saves now. A cell is not the editor's own text box, so the editor's key bindings do not see it. */
 	save(): void;
 	/** Asks the window for the table's context menu; resolves with what was chosen, or null. */
@@ -474,7 +476,8 @@ export class TableWidget extends WidgetType {
 			const row = Number(cell.dataset.row);
 			const column = Number(cell.dataset.column);
 			// A menu opened on a cell of the picked block is for the block; anywhere else it is for that cell alone.
-			let rect = pickedRect(wrap);
+			const picked = pickedRect(wrap);
+			let rect = picked;
 			if (!rect || row < rect.row1 || row > rect.row2 || column < rect.column1 || column > rect.column2) {
 				dropPick(wrap);
 				rect = { row1: row, column1: column, row2: row, column2: column };
@@ -482,6 +485,12 @@ export class TableWidget extends WidgetType {
 			const block = rect;
 			const selectedText = cellSelection(cell);
 			const inCell = !pickedRect(wrap) && (cell === cell.ownerDocument.activeElement || !!selectedText);
+			const hasCellText = !!selectedText && selectedText.from !== selectedText.to;
+			let chatSelection: MarkdownTextSelection | undefined;
+			if (hooks.addToChat) {
+				if (block === picked) chatSelection = tableTextSelection(view.state.doc, found, block, rectText(found.table, block));
+				else if (hasCellText) chatSelection = tableTextSelection(view.state.doc, found, block, cell.ownerDocument.getSelection()?.toString() ?? "");
+			}
 			if (!inCell) {
 				wrap.focus({ preventScroll: true });
 				window.getSelection()?.removeAllRanges();
@@ -493,10 +502,15 @@ export class TableWidget extends WidgetType {
 			const columns = block.column2 - block.column1 + 1;
 			void hooks.chooseAction({
 				readOnly: view.state.readOnly, canUndo: undoDepth(view.state) > 0, canRedo: redoDepth(view.state) > 0,
-				canCopy: !inCell || !!selectedText && selectedText.from !== selectedText.to,
+				canCopy: !inCell || hasCellText, canAddToChat: !!chatSelection,
 				canDeleteRow: block.row2 > 0, canDeleteColumn: found.table.columns > columns, align,
 			}).then(async (action) => {
-				if (!action || !wrap.isConnected || (view.state.readOnly && action !== "copy" && action !== "select_all")) return;
+				if (!action || !wrap.isConnected) return;
+				if (action === "add_to_chat") {
+					if (chatSelection) hooks.addToChat?.(chatSelection);
+					return;
+				}
+				if (view.state.readOnly && action !== "copy" && action !== "select_all") return;
 				if (action === "undo" || action === "redo") { (action === "undo" ? undo : redo)(view); return; }
 				if (action === "select_all") {
 					if (inCell) {
@@ -761,6 +775,17 @@ function currentTable(view: EditorView, wrap: HTMLElement): { range: { from: num
 	const range = tableRange(view, wrap);
 	const table = range ? parseTable(view.state.doc.sliceString(range.from, range.to)) : null;
 	return range && table ? { range, table } : null;
+}
+
+function tableTextSelection(doc: Text, { range, table }: NonNullable<ReturnType<typeof currentTable>>, rect: CellRect, text: string): MarkdownTextSelection | undefined {
+	const first = table.rows[rect.row1];
+	const last = table.rows[rect.row2];
+	if (!first || !last || !text.trim()) return;
+	return {
+		text,
+		startLine: doc.lineAt(range.from + first.to).number,
+		endLine: doc.lineAt(range.from + last.to).number,
+	};
 }
 
 /** Carry the caret from a focused cell into the document before switching modes. */

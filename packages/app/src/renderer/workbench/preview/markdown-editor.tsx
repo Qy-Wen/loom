@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { Text } from "@codemirror/state";
+import type { TextSelectionAttachment } from "@loom/agent";
 import type { Asset } from "@loom/core";
 import { MARKDOWN_DEFAULT_FOLD_LEVELS, markdownAccess, type MarkdownDefaultFoldLevel } from "../../../shared/markdown-file.ts";
 import { LibraryFileSearch } from "../../components/library-file-search.tsx";
@@ -33,12 +34,13 @@ function readDefaultFoldLevel(): MarkdownDefaultFoldLevel {
 }
 
 /** One text, save session and CodeMirror view for live editing, reading and source editing. */
-export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOpenAsset, registerMarkdown, outlineHost }: {
+export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOpenAsset, onAddToChat, registerMarkdown, outlineHost }: {
 	asset: Asset;
 	assets: Asset[];
 	favorite: boolean;
 	onToggleFavorite: () => void;
 	onOpenAsset?: (assetId: string, heading?: string) => void;
+	onAddToChat?: (selection: TextSelectionAttachment) => void;
 	registerMarkdown?: RegisterMarkdownHistory;
 	outlineHost: HTMLElement | null;
 }): React.JSX.Element {
@@ -63,6 +65,9 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 	libraryRef.current = { fromRelativePath: relativePath, assets };
 	const openRef = useRef(onOpenAsset);
 	openRef.current = onOpenAsset;
+	const addToChatRef = useRef(onAddToChat);
+	addToChatRef.current = onAddToChat;
+	const canAddToChat = !!onAddToChat;
 	const access = markdownAccess(save?.byteLength ?? asset.size);
 	const mode: MarkdownMode = access === "read" || reading ? "read" : access === "source" || source ? "source" : "edit";
 	const modeRef = useRef(mode);
@@ -110,6 +115,9 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 			onBlur: () => { void save.flush().catch(() => undefined); },
 			onSave: () => { void save.flush().catch(() => undefined); },
 			onFindOpenChange: setFindOpen,
+			onAddToChat: canAddToChat ? (selection) => addToChatRef.current?.({
+				...selection, type: "text_selection", assetType: "text", id: crypto.randomUUID(), assetId, path: libraryRef.current.fromRelativePath,
+			}) : undefined,
 			onOpenAsset: (target, anchor) => {
 				if (openRef.current) openRef.current(target || assetId, anchor);
 				else if ((!target || target === assetId) && anchor) editorRef.current?.scrollToHeading(anchor);
@@ -165,7 +173,7 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 			editorRef.current = null;
 			editor.destroy();
 		};
-	}, [save, assetId, t, registerMarkdown]);
+	}, [save, assetId, t, registerMarkdown, canAddToChat]);
 
 	useEffect(() => { editorRef.current?.setLabel(t.preview.editorLabel(filename)); }, [filename, t]);
 	useEffect(() => {

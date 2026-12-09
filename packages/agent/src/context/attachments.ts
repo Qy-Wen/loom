@@ -1,4 +1,4 @@
-import { assetRefBlocks, isRelativeLibraryPath, referenceKey, replaceAssetRefBlocks } from "./composer-asset.ts";
+import { assetRefBlocks, isRelativeLibraryPath, isTextSelectionAttachment, referenceKey, replaceAssetRefBlocks } from "./composer-asset.ts";
 export { referenceKey } from "./composer-asset.ts";
 
 /** Send-time context folded into durable model content before submit. */
@@ -23,7 +23,16 @@ export type AssetRefAttachment = UiSelectionFields & {
 
 /** Folders have no asset ID; their identity is the library-relative path. */
 export type FolderRefAttachment = { type: "folder_ref"; path: string };
-export type ComposerReference = AssetRefAttachment | FolderRefAttachment;
+/** A snapshot of the selected source, with line numbers from the document at capture time. */
+export type TextSelectionAttachment = UiSelectionFields & {
+	type: "text_selection";
+	assetType: "text";
+	id: string;
+	startLine: number;
+	endLine: number;
+	text: string;
+};
+export type ComposerReference = AssetRefAttachment | FolderRefAttachment | TextSelectionAttachment;
 export type LoomUserAttachment = UiSelectionAttachment | ComposerReference;
 
 const ASSET_TYPES = new Set<string>(["image", "video", "audio", "text", "other"]);
@@ -50,7 +59,7 @@ export function isAssetRefAttachment(value: unknown): value is AssetRefAttachmen
 }
 
 export function isLoomUserAttachment(value: unknown): value is LoomUserAttachment {
-	return isUiSelectionAttachment(value) || isAssetRefAttachment(value) || isFolderRefAttachment(value);
+	return isUiSelectionAttachment(value) || isAssetRefAttachment(value) || isFolderRefAttachment(value) || isTextSelectionAttachment(value);
 }
 
 export function isFolderRefAttachment(value: unknown): value is FolderRefAttachment {
@@ -109,7 +118,8 @@ export function contentWithPlacedAssets(text: string, chips: readonly ComposerRe
 	const byId = new Map(chips.map((chip) => [referenceKey(chip), chip]));
 	const refreshed = replaceAssetRefBlocks(text, (block) => {
 		const chip = byId.get(referenceKey(block));
-		if (!chip || (chip.path === block.path && (chip.type === "folder_ref" || (block.type === "asset_ref" && chip.assetType === block.assetType)))) return null;
+		if (!chip) return null;
+		if (chip.type !== "text_selection" && chip.path === block.path && (chip.type === "folder_ref" || (block.type === "asset_ref" && chip.assetType === block.assetType))) return null;
 		return formatComposerReference(chip);
 	});
 	if (chips.length === 0) return refreshed;
@@ -134,7 +144,7 @@ export function promptAttachments(
 	const out: LoomUserAttachment[] = [];
 	const seen = new Set<string>();
 	for (const chip of chips) {
-		if ((!isAssetRefAttachment(chip) && !isFolderRefAttachment(chip)) || seen.has(referenceKey(chip))) continue;
+		if ((!isAssetRefAttachment(chip) && !isFolderRefAttachment(chip) && !isTextSelectionAttachment(chip)) || seen.has(referenceKey(chip))) continue;
 		seen.add(referenceKey(chip));
 		out.push(chip);
 	}
@@ -166,9 +176,14 @@ export function formatAssetRefBlock(attachment: AssetRefAttachment): string {
 }
 
 export function formatComposerReference(reference: ComposerReference): string {
-	return reference.type === "folder_ref"
-		? `<folder_ref>\npath: ${reference.path}\n</folder_ref>`
-		: formatAssetRefBlock(reference);
+	if (reference.type === "folder_ref") return `<folder_ref>\npath: ${reference.path}\n</folder_ref>`;
+	// JSON keeps newlines and any reference delimiters in the excerpt inside the quoted value.
+	if (reference.type === "text_selection") {
+		// The composer strips its zero-width caret sentinels from message text.
+		const json = JSON.stringify(reference).replaceAll("\u200b", "\\u200b");
+		return `<text_selection>\n${json}\n</text_selection>`;
+	}
+	return formatAssetRefBlock(reference);
 }
 
 function formatAssetBlock(tag: LoomUserAttachment["type"], attachment: UiSelectionFields): string {

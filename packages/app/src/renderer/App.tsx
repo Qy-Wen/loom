@@ -25,7 +25,7 @@ import { useLocale } from "./locale.tsx";
 import { useConfirmation } from "./components/confirm-dialog.tsx";
 import { usePasteConflicts } from "./library/use-paste-conflicts.ts";
 import { useChatTooltips } from "./chat/use-chat-tooltips.ts";
-import type { AssetRefAttachment } from "@loom/agent";
+import type { ComposerReference } from "@loom/agent";
 import { isGradeableImage, isGradeableVideo } from "@loom/core/grade";
 import { sortAssets } from "./assets/asset-utils.ts";
 import { canDropLibraryItem, draggedAssetIds, endLibraryDrag, hasLibraryDrag, readLibraryDrag, type LibraryDrag } from "./assets/asset-drag.ts";
@@ -207,7 +207,7 @@ export function App(): React.JSX.Element {
 		return () => window.removeEventListener("focus", onFocus);
 	}, [cutItems, refreshCutItems]);
 	const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
-	const [composerAttach, setComposerAttach] = useState<AssetRefAttachment | null>(null);
+	const [composerAttach, setComposerAttach] = useState<ComposerReference | null>(null);
 	const visibleAssetId = workbenchView === "library" && libraryAssetId && assetIds.has(libraryAssetId) ? libraryAssetId : null;
 	const navigation = useAssetHistory(library.rootPath, visibleAssetId, assetIds);
 	const platform = uiPlatform(navigator.userAgent);
@@ -997,6 +997,12 @@ export function App(): React.JSX.Element {
 		}
 	}
 
+	function attachToChat(reference: ComposerReference): void {
+		if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+		panels.focus("agent");
+		setComposerAttach(reference);
+	}
+
 	async function showAssetContextMenu(asset: Asset): Promise<void> {
 		const next = contextSelection(picked, assetKey(asset.assetId));
 		const sameLibrary = detailRequests.current.libraryGuard();
@@ -1013,9 +1019,7 @@ export function App(): React.JSX.Element {
 			} else if (action === "favorite" || action === "unfavorite") {
 				await window.loom.setFavorite(asset.assetId, action === "favorite");
 			} else if (action === "add_to_chat") {
-				if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
-				panels.focus("agent");
-				setComposerAttach({
+				attachToChat({
 					type: "asset_ref",
 					assetId: asset.assetId,
 					path: asset.relativePath,
@@ -1583,6 +1587,7 @@ export function App(): React.JSX.Element {
 				onToggleFavorite={onToggleFavorite}
 				onGraded={selectAsset}
 				onOpenAsset={openReference}
+				onAddToChat={attachToChat}
 				registerMarkdown={navigation.registerMarkdown}
 				gradeHost={gradeHost}
 				outlineHost={outlineHost}
@@ -1618,6 +1623,7 @@ export function App(): React.JSX.Element {
 				</Suspense>
 				{canvasPreview && <PreviewOverlay asset={canvasPreview} onClose={() => setCanvasPreviewId(null)}>
 					<AssetPreview key={canvasPreview.assetId} asset={canvasPreview} assets={library.assets}
+						onAddToChat={attachToChat}
 						outlineHost={outlineHost}
 						favorite={library.favoriteAssetIds.includes(canvasPreview.assetId)} onToggleFavorite={() => void togglePreviewFavorite(canvasPreview)} />
 				</PreviewOverlay>}

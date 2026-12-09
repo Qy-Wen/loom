@@ -22,10 +22,17 @@ import { editingEmbed, embedUnderPointer, revealEmbedSource } from "./live-embed
 import { isImeComposing } from "../../components/ime-composition.ts";
 import type { EditorClipboardAction, MarkdownContextAction, MarkdownContextState } from "../../../shared/ipc.ts";
 import type { Messages } from "../../../shared/locale.ts";
-import type { MarkdownDefaultFoldLevel } from "../../../shared/markdown-file.ts";
+import type { MarkdownDefaultFoldLevel, MarkdownTextSelection } from "../../../shared/markdown-file.ts";
 
 export type MarkdownMode = "edit" | "read" | "source";
 const replaceText = Annotation.define<boolean>();
+
+function markdownTextSelection(state: EditorState): MarkdownTextSelection | undefined {
+	const { from, to, empty } = state.selection.main;
+	if (empty || state.field(searchSelection)) return;
+	const text = state.sliceDoc(from, to);
+	if (text.trim()) return { text, startLine: state.doc.lineAt(from).number, endLine: state.doc.lineAt(to - 1).number };
+}
 
 /** What the editor says about itself to the component that owns it. */
 export interface MarkdownEditorEvents {
@@ -35,6 +42,7 @@ export interface MarkdownEditorEvents {
 	onBlur(): void;
 	onSave(): void;
 	onFindOpenChange(open: boolean): void;
+	onAddToChat?: (selection: MarkdownTextSelection) => void;
 	/** A link was opened. An empty target means a heading in this file. */
 	onOpenAsset(assetId: string, anchor: string | undefined): void;
 }
@@ -172,6 +180,7 @@ export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLEle
 		liveHandlers({ openAsset: events.onOpenAsset } satisfies LiveHandlers),
 		liveTables({
 			openAsset: events.onOpenAsset,
+			addToChat: events.onAddToChat,
 			save: events.onSave,
 			chooseAction: host.chooseTableAction,
 			chooseEmbedAction,
@@ -281,12 +290,19 @@ export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLEle
 		view.focus();
 		const state = view.state;
 		const plans = markdownFormatPlans(state);
+		const selection = events.onAddToChat && markdownTextSelection(state);
 		void host.chooseTextAction({
+			canAddToChat: !!selection,
 			readOnly: state.readOnly, canUndo: undoDepth(state) > 0, canRedo: redoDepth(state) > 0,
 			canCopy: state.selection.ranges.some((range) => !range.empty || !!state.doc.lineAt(range.head).text),
 			formats: Object.fromEntries([...plans].map(([format, plan]) => [format, plan.checked])),
 		}).then(async (action) => {
-			if (!action || !view.dom.isConnected || (view.state.readOnly && action !== "copy" && action !== "select_all")) return;
+			if (!action || !view.dom.isConnected) return;
+			if (action === "add_to_chat") {
+				if (selection) events.onAddToChat?.(selection);
+				return;
+			}
+			if (view.state.readOnly && action !== "copy" && action !== "select_all") return;
 			view.focus();
 			if (action === "undo") undo(view);
 			else if (action === "redo") redo(view);

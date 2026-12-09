@@ -9,11 +9,13 @@ import { useOpenReference } from "./asset-open.tsx";
 export interface ChipLabels {
 	remove: string;
 	removeNamed: (label: string) => string;
+	selectionLines: (start: number, end: number) => string;
 }
 
 const knownAssets = new Map<string, LoomUserAttachment>();
 
 export function rememberComposerAsset(asset: LoomUserAttachment): void {
+	if (asset.type === "text_selection") return;
 	knownAssets.set(referenceKey(asset), asset);
 }
 
@@ -27,18 +29,19 @@ export function resolveComposerAsset(assetId: string, assets: readonly LoomUserA
 		?? { type: "asset_ref", assetId, path: "file", assetType: "other" };
 }
 
-function assetLabel(asset: LoomUserAttachment): string {
-	return asset.path.split("/").pop() || asset.path;
+function assetLabel(asset: LoomUserAttachment, labels: Pick<ChipLabels, "selectionLines">): string {
+	const name = asset.path.split("/").pop() || asset.path;
+	return asset.type === "text_selection" ? `${name} · ${labels.selectionLines(asset.startLine, asset.endLine)}` : name;
 }
 
 function chipPreview(asset: Exclude<LoomUserAttachment, { type: "folder_ref" }>) {
-	return { assetId: asset.assetId, filename: assetLabel(asset), type: asset.assetType };
+	return { assetId: asset.assetId, filename: asset.path.split("/").pop() || asset.path, type: asset.assetType };
 }
 
 export function AssetChip({ asset, onRemove }: { asset: LoomUserAttachment; onRemove?: () => void }): React.JSX.Element {
 	const openReference = useOpenReference();
 	const { t } = useLocale();
-	const label = assetLabel(asset);
+	const label = assetLabel(asset, t.chat);
 	return (
 		<span className="session-asset-chip" contentEditable={false}>
 			{asset.type === "folder_ref" ? <span className="folder-symbol" aria-hidden="true" dangerouslySetInnerHTML={{ __html: FOLDER_ICON }} /> : <AssetThumbnail asset={chipPreview(asset)} />}
@@ -400,6 +403,12 @@ function serializeInline(node: Node): string {
 			continue;
 		}
 		if (!(child instanceof HTMLElement)) continue;
+		const textSelection = child.dataset.textSelection;
+		if (textSelection) {
+			current += textSelection;
+			hasInline = true;
+			continue;
+		}
 		const skillCommand = child.dataset.skillCommand;
 		if (skillCommand) {
 			current += skillCommand;
@@ -496,11 +505,12 @@ function chipElement(asset: LoomUserAttachment, openReference: (reference: LoomU
 	chip.dataset.referenceKey = referenceKey(asset);
 	chip.dataset.assetPath = asset.path;
 	if (asset.type === "folder_ref") chip.dataset.folderPath = asset.path;
+	else if (asset.type === "text_selection") chip.dataset.textSelection = formatComposerReference(asset);
 	else {
 		chip.dataset.assetId = asset.assetId;
 		chip.dataset.assetType = asset.assetType;
 	}
-	const label = assetLabel(asset);
+	const label = assetLabel(asset, labels);
 	if (asset.type === "folder_ref") {
 		const icon = document.createElement("span");
 		icon.className = "folder-symbol";

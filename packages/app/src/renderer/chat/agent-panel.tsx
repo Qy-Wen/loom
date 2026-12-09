@@ -1,6 +1,6 @@
 import { memo, useEffect, useState } from "react";
 import type { Asset } from "@loom/core";
-import type { AssetRefAttachment } from "@loom/agent";
+import type { ComposerReference } from "@loom/agent";
 import { useLocale } from "../locale.tsx";
 import { SessionBar } from "./session-bar.tsx";
 import { SessionChat } from "./session-chat.tsx";
@@ -18,7 +18,7 @@ interface AgentPanelProps {
 	folders: string[];
 	onOpenAsset: (assetId: string) => void;
 	onOpenFolder: (path: string) => void;
-	composerAttach: AssetRefAttachment | null;
+	composerAttach: ComposerReference | null;
 	onComposerAttachApplied: () => void;
 	onOpenSettings: () => void;
 }

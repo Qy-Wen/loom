@@ -1,9 +1,10 @@
-/** File and folder references placed in the composer and stored inline in user text. */
-import type { ComposerReference, LoomAssetType, LoomUserAttachment } from "./attachments.ts";
+/** References placed in the composer and stored inline in user text. */
+import type { ComposerReference, LoomAssetType, LoomUserAttachment, TextSelectionAttachment } from "./attachments.ts";
 
 const ASSET_TYPES = new Set<string>(["image", "video", "audio", "text", "other"]);
 
 export function referenceKey(reference: LoomUserAttachment): string {
+	if (reference.type === "text_selection") return `text-selection:${reference.id}`;
 	return reference.type === "folder_ref" ? `folder:${reference.path}` : reference.assetId;
 }
 
@@ -12,6 +13,18 @@ export function isRelativeLibraryPath(path: string): boolean {
 	if (!path || path !== path.trim() || /[\x00-\x1f\x7f]/.test(path)) return false;
 	if (path.startsWith("/") || path.startsWith("\\") || /^[A-Za-z]:/.test(path)) return false;
 	return !path.split(/[\\/]/).includes("..");
+}
+
+export function isTextSelectionAttachment(value: unknown): value is TextSelectionAttachment {
+	if (!value || typeof value !== "object") return false;
+	const row = value as Record<string, unknown>;
+	return row.type === "text_selection" && row.assetType === "text"
+		&& typeof row.id === "string" && !!row.id.trim()
+		&& typeof row.assetId === "string" && !!row.assetId.trim()
+		&& typeof row.path === "string" && isRelativeLibraryPath(row.path)
+		&& typeof row.startLine === "number" && Number.isSafeInteger(row.startLine) && row.startLine >= 1
+		&& typeof row.endLine === "number" && Number.isSafeInteger(row.endLine) && row.endLine >= row.startLine
+		&& typeof row.text === "string" && !!row.text.trim();
 }
 
 export function parseComposerAssetInputs(value: unknown): ComposerReference[] {
@@ -27,6 +40,9 @@ export function parseComposerAssetInputs(value: unknown): ComposerReference[] {
 		let reference: ComposerReference;
 		if (row.type === "folder_ref") {
 			reference = { type: "folder_ref", path: path.replaceAll("\\", "/").replace(/\/+$/, "") };
+		} else if (isTextSelectionAttachment(row)) {
+			const { id, assetId, startLine, endLine, text } = row;
+			reference = { type: "text_selection", assetType: "text", id, assetId, path, startLine, endLine, text };
 		} else {
 			if (row.type !== undefined && row.type !== "asset_ref") throw new Error("Composer reference is invalid");
 			const assetId = typeof row.assetId === "string" ? row.assetId.trim() : "";
@@ -42,7 +58,7 @@ export function parseComposerAssetInputs(value: unknown): ComposerReference[] {
 	return out;
 }
 
-const REFERENCE_BLOCK = /<asset_ref>\npath: ([^\n]*)\nasset_id: ([^\n]+)\ntype: (image|video|audio|text|other)\n<\/asset_ref>|<folder_ref>\npath: ([^\n]*)\n<\/folder_ref>/g;
+const REFERENCE_BLOCK = /<asset_ref>\npath: ([^\n]*)\nasset_id: ([^\n]+)\ntype: (image|video|audio|text|other)\n<\/asset_ref>|<folder_ref>\npath: ([^\n]*)\n<\/folder_ref>|<text_selection>\n([^\n]+)\n<\/text_selection>/g;
 
 export type InlineAssetPart =
 	| { type: "text"; text: string }
@@ -50,6 +66,10 @@ export type InlineAssetPart =
 
 function referenceFromMatch(match: RegExpMatchArray): ComposerReference | undefined {
 	try {
+		if (match[5] !== undefined) {
+			const selection: unknown = JSON.parse(match[5]);
+			return isTextSelectionAttachment(selection) ? parseComposerAssetInputs([selection])[0] : undefined;
+		}
 		return parseComposerAssetInputs([match[4] !== undefined
 			? { type: "folder_ref", path: match[4] }
 			: { type: "asset_ref", path: match[1], assetId: match[2], assetType: match[3] }])[0];
@@ -117,7 +137,7 @@ export function composerLayoutText(text: string): string {
 export function storedAssetRefs(value: unknown): ComposerReference[] {
 	if (!Array.isArray(value)) return [];
 	return value.flatMap((item) => {
-		if (!item || typeof item !== "object" || (item.type !== "asset_ref" && item.type !== "folder_ref")) return [];
+		if (!item || typeof item !== "object" || (item.type !== "asset_ref" && item.type !== "folder_ref" && item.type !== "text_selection")) return [];
 		try { return parseComposerAssetInputs([item]); } catch { return []; }
 	});
 }

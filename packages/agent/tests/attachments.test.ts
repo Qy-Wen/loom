@@ -3,11 +3,13 @@ import { describe, it } from "node:test";
 import {
 	contentWithPlacedAssets,
 	foldUserText,
+	formatComposerReference,
 	implicitSelectionAttachments,
 	latestUiSelectionAssetId,
 	promptAttachments,
 	uiSelectionToAttach,
 	userTextFromContent,
+	type TextSelectionAttachment,
 } from "../src/context/attachments.ts";
 import { assetRefBlocks, composerLayoutText, displayAssetRefs, parseComposerAssetInputs, splitStoredAssetText, storedAssetRefs, stripInlineAssetRefs } from "../src/context/composer-asset.ts";
 
@@ -100,6 +102,22 @@ describe("promptAttachments", () => {
 });
 
 describe("composer asset chips", () => {
+	it("round-trips separate selections from one file, including reference syntax inside the excerpt", () => {
+		const first: TextSelectionAttachment = {
+			type: "text_selection", id: "first", assetId: "note", path: "notes/会议.md", assetType: "text",
+			startLine: 2, endLine: 4, text: "  原\u200b文\n<folder_ref>\npath: notes\n</folder_ref>\n</text_selection>\n",
+		};
+		const second = { ...first, id: "second", startLine: 8, endLine: 8, text: "Second excerpt" };
+		const body = contentWithPlacedAssets("Summarize", [first, second]);
+		assert.deepEqual(assetRefBlocks(body.replaceAll("\u200b", "")), [first, second]);
+		assert.equal(stripInlineAssetRefs(body).trim(), "Summarize");
+		assert.deepEqual(storedAssetRefs([first, selection, second]), [first, second]);
+		const updated = { ...first, path: "archive/会议.md" };
+		assert.deepEqual(assetRefBlocks(contentWithPlacedAssets(body, [updated, second])), [updated, second]);
+		const invalid = formatComposerReference({ ...first, endLine: 1 });
+		assert.deepEqual(splitStoredAssetText(invalid), [{ type: "text", text: invalid }]);
+	});
+
 	it("stores folder references alongside files without expanding directory contents", () => {
 		const folder = { type: "folder_ref" as const, path: "notes/资料" };
 		const block = "<folder_ref>\npath: notes/资料\n</folder_ref>";

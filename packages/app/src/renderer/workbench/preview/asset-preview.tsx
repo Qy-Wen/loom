@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import type { Asset } from "@loom/core";
+import type { TextSelectionAttachment } from "@loom/agent";
 import { isHtmlFile, isPlainTextFile } from "../../../shared/text-file.ts";
 import { isMarkdownFile } from "../../../shared/markdown-file.ts";
 import { useLocale } from "../../locale.tsx";
@@ -57,6 +58,7 @@ export function AssetPreview({
 	onToggleFavorite,
 	onGraded,
 	onOpenAsset,
+	onAddToChat,
 	registerMarkdown,
 	gradeHost = null,
 	outlineHost = null,
@@ -70,6 +72,7 @@ export function AssetPreview({
 	onGraded?: (assetId: string) => void;
 	/** Follows a Markdown reference to a file or heading. */
 	onOpenAsset?: (assetId: string, heading?: string) => void;
+	onAddToChat?: (selection: TextSelectionAttachment) => void;
 	registerMarkdown?: RegisterMarkdownHistory;
 	gradeHost?: HTMLElement | null;
 	outlineHost?: HTMLElement | null;
@@ -130,7 +133,7 @@ export function AssetPreview({
 		return (
 			<Suspense fallback={<div className="preview-loading" role="status">{t.preview.loadingText}</div>}>
 				<MarkdownEditor key={asset.assetId} asset={asset} assets={assets} favorite={favorite} onToggleFavorite={onToggleFavorite}
-					onOpenAsset={onOpenAsset} registerMarkdown={registerMarkdown} outlineHost={outlineHost} />
+					onOpenAsset={onOpenAsset} onAddToChat={onAddToChat} registerMarkdown={registerMarkdown} outlineHost={outlineHost} />
 			</Suspense>
 		);
 	}

@@ -25,7 +25,7 @@ export function HistoryMessageEditor({ text, assets, model, busy, error, onCance
 	useLayoutEffect(() => {
 		const element = editor.current;
 		if (!element) return;
-		paintInlineEditor(element, text, assets, openReference, { remove: t.common.remove, removeNamed: t.chat.removeNamed });
+		paintInlineEditor(element, text, assets, openReference, { remove: t.common.remove, removeNamed: t.chat.removeNamed, selectionLines: t.chat.selectionLines });
 		element.focus({ preventScroll: true });
 		placeCaretAtEnd(element);
 		// The editor owns its DOM after opening; history refreshes must not replace the draft.

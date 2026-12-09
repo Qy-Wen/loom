@@ -172,7 +172,7 @@ async function uiCopy(): Promise<{ t: Messages; platform: UiPlatform }> {
 
 /** Shared text actions; history and selection are owned by the renderer, not Chromium's edit history. */
 function editorMenuItems(t: Messages, state: EditorContextState): ContextMenuItem<EditorContextAction>[] {
-	return [
+	const items: ContextMenuItem<EditorContextAction>[] = [
 		{ label: t.menu.undo, enabled: !state.readOnly && state.canUndo, click: () => "undo" },
 		{ label: t.menu.redo, enabled: !state.readOnly && state.canRedo, click: () => "redo" },
 		{ type: "separator" },
@@ -182,6 +182,8 @@ function editorMenuItems(t: Messages, state: EditorContextState): ContextMenuIte
 		{ type: "separator" },
 		{ label: t.menu.selectAll, click: () => "select_all" },
 	];
+	if (state.canAddToChat) items.unshift({ label: t.menu.addToChat, click: () => "add_to_chat" }, { type: "separator" });
+	return items;
 }
 
 function markdownMenuItems(t: Messages, state: MarkdownContextState): ContextMenuItem<MarkdownContextAction>[] {

@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react";
 import type { Message } from "@ag-ui/core";
-import type { AssetRefAttachment, LoomContextUsage, LoomSessionModel, LoomTranscriptMessage, LoomUserAttachment } from "@loom/agent";
+import type { ComposerReference, LoomContextUsage, LoomSessionModel, LoomTranscriptMessage, LoomUserAttachment } from "@loom/agent";
 
 export type PendingEdit = { threadId: string; text: string };
 /** Text to place in the composer without sending it. */
@@ -24,7 +24,7 @@ export type ChatSession = {
 	runError: string | null;
 	pendingEdit: PendingEdit | null;
 	editSubmitted: (edit: PendingEdit) => void;
-	composerAttach: AssetRefAttachment | null;
+	composerAttach: ComposerReference | null;
 	onComposerAttachApplied: () => void;
 	/** Ask the composer to show this text as its draft. It is never sent automatically. */
 	requestDraft: (request: DraftRequest) => void;

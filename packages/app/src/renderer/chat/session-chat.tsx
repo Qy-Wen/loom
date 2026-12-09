@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { Message } from "@ag-ui/core";
 import type { AgentEndpoint } from "../../shared/ipc.ts";
-import type { AssetRefAttachment, LoomContextUsage, LoomSessionModel, LoomSessionRecord, LoomTranscriptMessage } from "@loom/agent";
+import type { ComposerReference, LoomContextUsage, LoomSessionModel, LoomSessionRecord, LoomTranscriptMessage } from "@loom/agent";
 import { mergeChatMessages, toAgUiMessages } from "../../shared/ag-ui-messages.ts";
 import { useLocale } from "../locale.tsx";
 import { ChatSessionContext, ChatViewContext, useChatSession, type BranchActions, type DraftRequest, type PendingEdit } from "./chat-context.ts";
@@ -36,7 +36,7 @@ export function SessionChat({
 	messages: LoomTranscriptMessage[];
 	context: LoomContextUsage | null;
 	model: LoomSessionModel | undefined;
-	composerAttach: AssetRefAttachment | null;
+	composerAttach: ComposerReference | null;
 	onComposerAttachApplied: () => void;
 	onSessionRecord: (record: LoomSessionRecord) => void;
 	onHistoryChanged: () => void;
