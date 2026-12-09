@@ -1,6 +1,110 @@
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { userTextFromContent } from "@loom/agent/attachments";
+import { assetRefBlocks, stripInlineAssetRefs } from "@loom/agent/composer-asset";
 import { expect, saveChatEndpoint, test } from "./loom.ts";
+
+test("history editing shares skills and attachment inputs with the composer", async ({ loomPage: page, electronApp }) => {
+	test.skip(!electronApp, "isolated Electron required");
+	const requests: { role: string; content: unknown }[][] = [];
+	const server = createServer(async (request, response) => {
+		request.setEncoding("utf8");
+		let body = "";
+		for await (const chunk of request) body += chunk;
+		const { messages } = JSON.parse(body) as { messages: (typeof requests)[number] };
+		requests.push(messages);
+		const chunk = (delta: object, finish_reason: string | null) => `data: ${JSON.stringify({ id: "history-input", object: "chat.completion.chunk", model: "demo", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+		response.writeHead(200, { "content-type": "text/event-stream" });
+		response.end(chunk({ content: `EDIT_INPUT_REPLY_${requests.length}` }, null) + chunk({}, "stop") + "data: [DONE]\n\n");
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	try {
+		await saveChatEndpoint(page, `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, { input: ["text", "image"] });
+		const root = (await page.evaluate(() => window.loom.getLibrarySnapshot())).rootPath!;
+		const skill = join(root, ".loom", "agents", "skills", "review-draft");
+		await mkdir(skill, { recursive: true });
+		await Promise.all([
+			writeFile(join(skill, "SKILL.md"), "---\nname: review-draft\ndescription: Review a draft.\n---\nReview the draft.\n"),
+			writeFile(join(root, "dragged.txt"), "Dragged reference\n"),
+			writeFile(join(root, "picked.txt"), "Picked reference\n"),
+			writeFile(join(root, "selection.md"), "quoted passage\n"),
+		]);
+
+		const composer = page.getByTestId("chat-composer-editor");
+		await composer.fill("Original question");
+		await composer.press("Enter");
+		await expect(page.getByText("EDIT_INPUT_REPLY_1", { exact: true })).toBeVisible();
+		await composer.fill("Separate follow-up draft");
+		const message = page.getByTestId("chat-user-message").filter({ hasText: "Original question" });
+		await message.hover();
+		await message.getByRole("button", { name: "Edit", exact: true }).click();
+		const form = page.locator(".session-inline-edit");
+		const editor = form.getByRole("textbox", { name: "Edit question", exact: true });
+		await editor.fill("/rev");
+		const commands = page.getByRole("listbox", { name: "Chat commands" });
+		await expect(commands.getByRole("option", { name: "/review-draft Review a draft." })).toBeVisible();
+		await editor.press("Escape");
+		await expect(commands).toBeHidden();
+		await expect(editor).toBeVisible();
+		await editor.fill("/");
+		await expect(commands.getByRole("option")).toHaveCount(1);
+		await editor.press("Enter");
+		await expect(editor.locator(".session-skill-chip")).toHaveText("/review-draft");
+		await editor.pressSequentially("Revise this");
+		expect(requests).toHaveLength(1);
+
+		const row = (name: string) => page.locator(".library-sidebar .asset-row").filter({ hasText: name });
+		await row("dragged.txt").dragTo(editor);
+		await expect(editor.getByRole("button", { name: "dragged.txt", exact: true })).toBeVisible();
+		await electronApp!.evaluate(({ dialog }, path) => {
+			dialog.showOpenDialog = (async () => ({ canceled: false, filePaths: [path] })) as typeof dialog.showOpenDialog;
+		}, join(root, "picked.txt"));
+		await form.getByRole("button", { name: "Add", exact: true }).click();
+		await page.getByRole("menuitem", { name: "Library file", exact: true }).click();
+		await expect(editor.getByRole("button", { name: "picked.txt", exact: true })).toBeVisible();
+
+		const image = (await readFile(new URL("../../core/tests/fixtures/media/still.png", import.meta.url))).toString("base64");
+		await editor.evaluate((target, data) => {
+			const bytes = Uint8Array.from(atob(data), (char) => char.charCodeAt(0));
+			const transfer = new DataTransfer();
+			transfer.items.add(new File([bytes], "pasted.png", { type: "image/png" }));
+			target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+		}, image);
+		await expect(editor.getByRole("button", { name: /^\d+-pasted\.png$/ })).toBeVisible();
+
+		await row("selection.md").click();
+		const line = page.getByRole("textbox", { name: "Edit selection.md", exact: true }).getByText("quoted passage", { exact: true });
+		await line.click({ clickCount: 2, position: { x: 18, y: 10 } });
+		await electronApp!.evaluate(({ Menu }) => {
+			Menu.prototype.popup = function (this: Electron.Menu, options?: Electron.PopupOptions) {
+				this.items.find((item) => item.label === "Add to chat")?.click();
+				options?.callback?.();
+			};
+		});
+		await line.click({ button: "right", position: { x: 18, y: 10 } });
+		await expect(editor.getByRole("button", { name: "selection.md · Line 1", exact: true })).toBeVisible();
+		await expect(editor).toBeFocused();
+		await expect(composer).toHaveText("Separate follow-up draft");
+
+		await form.getByRole("button", { name: "Send", exact: true }).click();
+		await expect(page.getByText("EDIT_INPUT_REPLY_2", { exact: true })).toBeVisible();
+		const content = requests[1].findLast((message) => message.role === "user")!.content;
+		const text = userTextFromContent(content);
+		expect(text).toContain('Use the skill "review-draft"');
+		expect(stripInlineAssetRefs(text)).toContain("Revise this");
+		expect(assetRefBlocks(text)).toEqual(expect.arrayContaining([
+			expect.objectContaining({ type: "asset_ref", path: "dragged.txt" }),
+			expect.objectContaining({ type: "asset_ref", path: "picked.txt" }),
+			expect.objectContaining({ type: "text_selection", path: "selection.md", text: "quoted" }),
+		]));
+		expect(content).toEqual(expect.arrayContaining([{ type: "image_url", image_url: { url: `data:image/png;base64,${image}` } }]));
+	} finally {
+		server.closeAllConnections();
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	}
+});
 
 test("history editing shares composer styling and applies its model only to the submitted branch", async ({ loomPage }, testInfo) => {
 	test.skip(Boolean(process.env.LOOM_CDP_URL?.trim()), "isolated library and settings required");

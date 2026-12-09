@@ -1,10 +1,11 @@
 import { isImeComposing } from "@loom/ag-ui-react";
 import { useCallback, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import { composerLayoutText } from "@loom/agent/composer-asset";
+import { createPortal } from "react-dom";
 import type { LibrarySkillSummary } from "../../shared/ipc.ts";
 import { useLocale } from "../locale.tsx";
 import { ComposerActionsContext } from "./chat-context.ts";
-import { handleInlineNavigationKey, insertInlineNewline, insertInlineText, normalizeInlineAfterDelete, paintInlineEditor, placeSkillChip, readInlineEditor, slashAtCaret, type ChipLabels } from "./inline-asset-text.tsx";
+import { useComposerMenuPosition } from "./composer-menu-position.ts";
+import { focusInlineEditor, handleInlineNavigationKey, insertInlineNewline, insertInlineText, normalizeInlineAfterDelete, paintInlineEditor, placeSkillChip, readInlineEditor, slashAtCaret, type ChipLabels } from "./inline-asset-text.tsx";
 
 type SlashOption = { value: string; label: string; disabled?: boolean };
 
@@ -14,12 +15,15 @@ function syncChipSelection(editor: HTMLElement, selection: Selection | null): vo
 	for (const chip of chips) chip.toggleAttribute("data-chip-selected", range?.intersectsNode(chip) ?? false);
 }
 
-export function ComposerTextArea({ value, onChange, compactAvailable, compactDisabled, onCompact }: {
+export function ComposerTextArea({ value, onChange, mode = "compose", disabled = false, onCancel, compactAvailable = false, compactDisabled, onCompact }: {
 	value: string;
 	onChange: (value: string) => void;
-	compactAvailable: boolean;
-	compactDisabled: boolean;
-	onCompact: () => void;
+	mode?: "compose" | "edit";
+	disabled?: boolean;
+	onCancel?: () => void;
+	compactAvailable?: boolean;
+	compactDisabled?: boolean;
+	onCompact?: () => void;
 }) {
 	const { t } = useLocale();
 	const labels = { remove: t.common.remove, removeNamed: t.chat.removeNamed, selectionLines: t.chat.selectionLines };
@@ -27,6 +31,7 @@ export function ComposerTextArea({ value, onChange, compactAvailable, compactDis
 	chipLabels.current = labels;
 	const actions = useContext(ComposerActionsContext);
 	const editorRef = useRef<HTMLDivElement>(null);
+	const menuRef = useRef<HTMLDivElement>(null);
 	const composing = useRef(false);
 	const listId = useId();
 	const [focused, setFocused] = useState(false);
@@ -34,7 +39,7 @@ export function ComposerTextArea({ value, onChange, compactAvailable, compactDis
 	const [highlighted, setHighlighted] = useState<string | null>(null);
 	const [skills, setSkills] = useState<LibrarySkillSummary[] | "error">();
 	const [prefix, setPrefix] = useState<string | null>(null);
-	const showCommands = focused && !dismissed && prefix !== null;
+	const showCommands = !disabled && focused && !dismissed && prefix !== null;
 	const matches: SlashOption[] = showCommands && Array.isArray(skills)
 		? skills.filter(({ name }) => `/${name}`.startsWith(prefix)).map(({ name, description }) => ({ value: `/${name}`, label: description }))
 		: [];
@@ -42,6 +47,8 @@ export function ComposerTextArea({ value, onChange, compactAvailable, compactDis
 		matches.unshift({ value: "/compact", label: t.chat.compaction.action, disabled: compactDisabled });
 	}
 	const skillLoadFailed = showCommands && skills === "error";
+	const menuOpen = skillLoadFailed || matches.length > 0;
+	useComposerMenuPosition(menuOpen, editorRef, menuRef);
 	const enabled = matches.filter(({ disabled }) => !disabled);
 	const active = enabled.find((option) => option.value === highlighted)
 		?? enabled.find((option) => option.value === prefix)
@@ -59,10 +66,12 @@ export function ComposerTextArea({ value, onChange, compactAvailable, compactDis
 		const next = value;
 		const current = readInlineEditor(editor);
 		if (current === next) return;
-		if (next && composerLayoutText(current) === next) return;
 		paintInlineEditor(editor, next, actionsRef.current?.assets ?? [], (assetId) => actionsRef.current?.openReference(assetId), chipLabels.current);
 		setPrefix(null);
 	}, [value]);
+	useLayoutEffect(() => {
+		if (mode === "edit" && editorRef.current) focusInlineEditor(editorRef.current);
+	}, [mode]);
 	useEffect(() => {
 		const editor = editorRef.current;
 		if (!focused || !editor) return;
@@ -92,18 +101,18 @@ export function ComposerTextArea({ value, onChange, compactAvailable, compactDis
 		return () => { current = false; };
 	}, [showCommands]);
 
-	function updateDraft(editor: HTMLDivElement) {
+	function updateDraft(editor: HTMLDivElement, text = readInlineEditor(editor)) {
 		setDismissed(false);
 		setHighlighted(null);
 		setPrefix(slashAtCaret(editor)?.prefix ?? null);
-		onChange(composerLayoutText(readInlineEditor(editor)));
+		onChange(text);
 	}
 
 	function chooseOption(option: SlashOption) {
 		setHighlighted(null);
 		if (option.value === "/compact") {
 			setDismissed(true);
-			onCompact();
+			onCompact?.();
 			return;
 		}
 		const editor = editorRef.current;
@@ -115,7 +124,7 @@ export function ComposerTextArea({ value, onChange, compactAvailable, compactDis
 	}
 
 	function onKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
-		if (event.target !== event.currentTarget) return;
+		if (disabled || event.target !== event.currentTarget) return;
 		if (composing.current || isImeComposing(event.nativeEvent)) return;
 		const { key } = event;
 		if (matches.length > 0 || skillLoadFailed) {
@@ -143,6 +152,11 @@ export function ComposerTextArea({ value, onChange, compactAvailable, compactDis
 				}
 			}
 		}
+		if (key === "Escape" && onCancel) {
+			event.preventDefault();
+			onCancel();
+			return;
+		}
 		if (handleInlineNavigationKey(event.currentTarget, event)) return;
 		if (key !== "Enter") return;
 		event.preventDefault();
@@ -161,13 +175,14 @@ export function ComposerTextArea({ value, onChange, compactAvailable, compactDis
 				aria-multiline="true"
 				aria-autocomplete="list"
 				aria-haspopup="listbox"
-				aria-controls={listId}
+				aria-controls={menuOpen ? listId : undefined}
 				aria-activedescendant={active ? optionId(active) : undefined}
-				data-testid="chat-composer-editor"
-				aria-label={t.chat.placeholder}
-				data-placeholder={t.chat.placeholder}
+				data-testid={mode === "compose" ? "chat-composer-editor" : undefined}
+				aria-label={mode === "compose" ? t.chat.placeholder : t.chat.editQuestion}
+				aria-disabled={disabled || undefined}
+				data-placeholder={mode === "compose" ? t.chat.placeholder : undefined}
 				data-empty={value ? "false" : "true"}
-				contentEditable
+				contentEditable={!disabled}
 				suppressContentEditableWarning
 				className="session-inline-input"
 				onCompositionStart={() => { composing.current = true; }}
@@ -178,10 +193,9 @@ export function ComposerTextArea({ value, onChange, compactAvailable, compactDis
 				onInput={(event) => {
 					const editor = event.currentTarget;
 					normalizeInlineAfterDelete(editor, (event.nativeEvent as InputEvent).inputType);
-					const empty = !readInlineEditor(editor);
-					editor.dataset.empty = empty ? "true" : "false";
-					actionsRef.current?.syncAssets();
-					if (!composing.current) updateDraft(editor);
+					const text = readInlineEditor(editor);
+					editor.dataset.empty = text ? "false" : "true";
+					if (!composing.current) updateDraft(editor, text);
 				}}
 				onFocus={(event) => {
 					if (event.target !== event.currentTarget) return;
@@ -207,7 +221,7 @@ export function ComposerTextArea({ value, onChange, compactAvailable, compactDis
 				}}
 				onKeyDown={onKeyDown}
 			/>
-			<div className="session-slash-menu" hidden={!skillLoadFailed && matches.length === 0}>
+			{menuOpen && createPortal(<div className="session-slash-menu" ref={menuRef}>
 				<ul id={listId} className="session-slash-commands" role="listbox" aria-label={t.chat.slashCommands} hidden={matches.length === 0}>
 					{matches.map((option) => (
 						<li
@@ -227,24 +241,33 @@ export function ComposerTextArea({ value, onChange, compactAvailable, compactDis
 					))}
 				</ul>
 				{skillLoadFailed && <div className="session-slash-status" role="status">{t.chat.skillListFailed}</div>}
-			</div>
+			</div>, document.body)}
 		</div>
 	);
 }
 
-export function AddFilesButton(): React.JSX.Element {
+export function AddFilesButton({ disabled = false }: { disabled?: boolean } = {}): React.JSX.Element {
 	const { t } = useLocale();
 	const actions = useContext(ComposerActionsContext);
-	const rootRef = useRef<HTMLDivElement>(null);
+	const buttonRef = useRef<HTMLButtonElement>(null);
+	const menuRef = useRef<HTMLDivElement>(null);
 	const [open, setOpen] = useState(false);
+	useComposerMenuPosition(open, buttonRef, menuRef);
+	useEffect(() => { if (disabled) setOpen(false); }, [disabled]);
+	useLayoutEffect(() => {
+		if (open) menuRef.current?.querySelector("button")?.focus({ preventScroll: true });
+	}, [open]);
 
 	useEffect(() => {
 		if (!open) return;
 		const onPointer = (event: PointerEvent) => {
-			if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
+			const target = event.target as Node;
+			if (!buttonRef.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false);
 		};
 		const onKey = (event: KeyboardEvent) => {
-			if (event.key === "Escape") setOpen(false);
+			if (event.key !== "Escape") return;
+			setOpen(false);
+			if (menuRef.current?.contains(document.activeElement)) buttonRef.current?.focus({ preventScroll: true });
 		};
 		window.addEventListener("pointerdown", onPointer);
 		window.addEventListener("keydown", onKey);
@@ -255,13 +278,15 @@ export function AddFilesButton(): React.JSX.Element {
 	}, [open]);
 
 	return (
-		<div ref={rootRef} className="session-add-files-wrap">
+		<div className="session-add-files-wrap">
 			<button
+				ref={buttonRef}
 				type="button"
 				className="session-add-files"
 				aria-label={t.chat.add}
 				aria-expanded={open}
 				aria-haspopup="menu"
+				disabled={disabled}
 				data-tooltip={t.chat.add}
 				onClick={(event) => {
 					event.preventDefault();
@@ -273,8 +298,15 @@ export function AddFilesButton(): React.JSX.Element {
 					<path d="M12 5v14M5 12h14" />
 				</svg>
 			</button>
-			{open && (
-				<div className="session-add-files-menu" role="menu">
+			{open && createPortal(
+				<div className="session-add-files-menu" role="menu" ref={menuRef} onKeyDown={(event) => {
+					if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+					event.preventDefault();
+					const items = [...event.currentTarget.querySelectorAll("button")];
+					const index = items.indexOf(document.activeElement as HTMLButtonElement);
+					const step = event.key === "ArrowUp" ? -1 : 1;
+					items[(index + step + items.length) % items.length]?.focus();
+				}}>
 					<button
 						type="button"
 						role="menuitem"
@@ -291,7 +323,7 @@ export function AddFilesButton(): React.JSX.Element {
 							actions?.pickExternal();
 						}}
 					>{t.chat.externalFile}</button>
-				</div>
+				</div>, document.body,
 			)}
 		</div>
 	);

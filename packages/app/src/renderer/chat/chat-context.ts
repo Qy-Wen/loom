@@ -53,6 +53,5 @@ export type ComposerActions = {
 	assets: readonly LoomUserAttachment[];
 	bindEditor: (editor: HTMLDivElement | null) => void;
 	openReference: (reference: LoomUserAttachment) => void;
-	syncAssets: () => void;
 };
 export const ComposerActionsContext = createContext<ComposerActions | null>(null);

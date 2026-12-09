@@ -3,12 +3,11 @@ import { ChatError } from "@loom/ag-ui-react";
 import { ChatView } from "@loom/ag-ui-react/chat-view";
 import "@loom/ag-ui-react/markdown.css";
 import type { LoomTranscriptMessage, LoomUserAttachment } from "@loom/agent";
-import { contentWithPlacedAssets } from "@loom/agent/attachments";
 import { displayAssetRefs, storedAssetRefs } from "@loom/agent/composer-asset";
 import { isChatErrorMessageId } from "../../shared/chat-error.ts";
 import { useLocale } from "../locale.tsx";
 import { useAssistantAssetMarkdown } from "./assistant-asset-text.tsx";
-import { editableText, placedChips } from "./chat-content.ts";
+import { editableText } from "./chat-content.ts";
 import { useChatSession } from "./chat-context.ts";
 import { ChatEmptyState } from "./chat-empty.tsx";
 import { turnEndReplyIds } from "./chat-turns.ts";
@@ -73,10 +72,7 @@ export function SessionTranscript({ messages, isRunning, libraryRoot, findReques
 						busy={branch.busy}
 						error={branch.error}
 						onCancel={branch.cancelEdit}
-						onSend={(next, selectedModel) => {
-							const body = contentWithPlacedAssets(next, placedChips(displayAssetRefs(next, assets)));
-							void branch.commitEdit(body, selectedModel);
-						}}
+						onSend={branch.commitEdit}
 					/>,
 				};
 				return {
