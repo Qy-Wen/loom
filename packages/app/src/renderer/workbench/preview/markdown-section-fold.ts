@@ -39,7 +39,9 @@ function toggleSection(view: EditorView, position: number) {
 	const from = state.doc.lineAt(heading.to).to;
 	const folded = foldAt(state, from);
 	if (folded) {
-		view.dispatch({ effects: unfoldEffect.of(folded) });
+		// Anchor the unfold to the heading so the body opens below it.
+		const scroll = EditorView.scrollIntoView(position, { yMargin: 0, xMargin: 0 });
+		view.dispatch({ effects: [unfoldEffect.of(folded), scroll] });
 		return;
 	}
 	const to = sectionEnd(state.doc, heading, editorHeadingLevel(heading.name)!);

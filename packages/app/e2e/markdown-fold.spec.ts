@@ -2,6 +2,50 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "./loom.ts";
 
+for (const placement of ["at the document bottom", "near the viewport top"]) {
+	test(`expanding a Markdown section ${placement} keeps its heading in place`, async ({ loomPage: page, electronApp }) => {
+		test.skip(!electronApp, "isolated Electron required");
+		const atBottom = placement === "at the document bottom";
+		const root = () => page.evaluate(async () => (await window.loom.getLibrarySnapshot()).rootPath);
+		await expect.poll(root).toBeTruthy();
+		const path = join((await root())!, "Scroll folds.md");
+		const lines = [
+			...Array.from({ length: atBottom ? 80 : 15 }, (_, i) => `Introduction ${i}\n`),
+			"## Folded section", "", "First paragraph of the section", "",
+			...Array.from({ length: 80 }, (_, i) => `Section paragraph ${i}\n`),
+		];
+		if (!atBottom) lines.push("# Following section", "", ...Array.from({ length: 80 }, (_, i) => `After ${i}\n`));
+		await writeFile(path, lines.join("\n"));
+		await page.evaluate(() => localStorage.setItem("loom.markdown.defaultFold", "2"));
+		await page.locator(".library-sidebar .asset-row").filter({ hasText: "Scroll folds.md" }).click();
+		const editor = page.getByRole("textbox", { name: "Edit Scroll folds.md" });
+		const toggle = editor.getByRole("button", { name: "Section contents of Folded section", exact: true });
+		if (atBottom) {
+			const scroller = page.locator(".markdown-editor-input .cm-scroller");
+			await scroller.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+		} else {
+			await toggle.scrollIntoViewIfNeeded();
+			await toggle.evaluate((button) => {
+				const scroller = button.closest(".cm-scroller")!;
+				scroller.scrollTop += button.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 3;
+			});
+		}
+		await expect(toggle).toHaveAttribute("aria-expanded", "false");
+		await expect(toggle).toBeInViewport();
+		const headingY = await toggle.evaluate((button: HTMLButtonElement) => {
+			const { top } = button.getBoundingClientRect();
+			button.click();
+			return top;
+		});
+		const firstParagraph = editor.getByText("First paragraph of the section", { exact: true });
+		await expect(firstParagraph).toBeInViewport();
+		await expect(toggle).toHaveAttribute("aria-expanded", "true");
+		const expandedHeadingY = await toggle.evaluate((button) => button.getBoundingClientRect().top);
+		expect(Math.abs(expandedHeadingY - headingY)).toBeLessThanOrEqual(3);
+		expect(await firstParagraph.evaluate((paragraph) => paragraph.getBoundingClientRect().top)).toBeGreaterThan(expandedHeadingY);
+	});
+}
+
 test("an outside Markdown update preserves folds and applies the default to new sections", async ({ loomPage: page, electronApp }) => {
 	test.skip(!electronApp, "isolated Electron required");
 	const root = () => page.evaluate(async () => (await window.loom.getLibrarySnapshot()).rootPath);
