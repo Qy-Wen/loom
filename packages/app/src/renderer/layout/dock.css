@@ -3,7 +3,7 @@
 .resize-handle::after { position: absolute; top: 0; bottom: 0; left: 4px; width: 1px; background: var(--lm-surface-active); content: ""; transition: background var(--lm-dur-fast) ease, width var(--lm-dur-fast) ease; }
 .resize-handle:not(.row):hover::after,
 .resize-handle.dragging:not(.row)::after { width: 1px; background: var(--lm-accent); }
-.resize-handle.side-resize::after { left: auto; right: 4px; }
+.resize-handle:is(.side-resize, .beside-resize)::after { left: auto; right: 4px; }
 /* The active line stays whole where it crosses another handle. */
 .resize-handle:hover, .resize-handle.dragging { z-index: var(--lm-z-hover); }
 /* The pointer leaves the handle and crosses the column, which would otherwise light up under it. */

@@ -550,6 +550,36 @@ test("split previews restore the original layout when leaving the target or canc
 	} finally { await page.mouse.up().catch(() => {}); }
 });
 
+test("a tab docked to the left of the sidebar has a divider that reaches the top", async ({ loomPage: page, electronApp }) => {
+	test.skip(!electronApp, "isolated Electron window required");
+	await electronApp!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1280, 800));
+	await configurePanels(page, ["dock", "dock", "float"], ["agent", "details"]);
+	const tab = (await page.locator('.panel-tabs button[data-tab="details"]').boundingBox())!;
+	const dock = (await page.locator('.panel-region[data-region="dock"]').boundingBox())!;
+	try {
+		await page.mouse.move(tab.x + tab.width / 2, tab.y + tab.height / 2);
+		await page.mouse.down();
+		await page.mouse.move(dock.x - 12, dock.y + dock.height / 2, { steps: 12 });
+		await expect(page.locator(".shell.splice-target")).toBeVisible();
+		await page.mouse.up();
+	} finally { await page.mouse.up(); }
+
+	const beside = page.locator('.panel-region[data-region="beside"]');
+	await expect(beside.locator('.work-panel[data-panel="details"]')).toBeVisible();
+	const divider = await page.locator(".beside-resize").evaluate((handle) => {
+		const bounds = handle.getBoundingClientRect();
+		const stroke = getComputedStyle(handle, "::after");
+		const left = bounds.left + Number.parseFloat(stroke.left);
+		const top = bounds.top + Number.parseFloat(stroke.top);
+		const hit = document.elementFromPoint(left + 0.5, top + 2);
+		return { left, top, hit: hit?.className };
+	});
+	const panel = (await beside.boundingBox())!;
+	expect(divider.top).toBeCloseTo(panel.y, 1);
+	expect(divider.hit, "the title bar must not cover the divider line").toBe("resize-handle beside-resize");
+	expect(divider.left).toBeCloseTo(panel.x, 1);
+});
+
 test("a Grade tab can be detached into a vertical dock slot then merged back through the center", async ({ loomPage: page }) => {
 	test.skip(Boolean(process.env.LOOM_CDP_URL?.trim()), "isolated layout acceptance uses temporary user data");
 	await configurePanels(page, ["dock", "dock", "dock"], ["details", "grade"]);
