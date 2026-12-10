@@ -173,7 +173,7 @@ export function App(): React.JSX.Element {
 	const display: LibraryDisplay = { ...libraryDisplay, setFileDisplay: changeFileDisplay };
 	const iconMode = libraryDisplay.fileDisplay === "icons";
 	const assetIds = useMemo(() => new Set(library.assets.map((asset) => asset.assetId)), [library.assets]);
-	const { workbenchView, setWorkbenchView, tabs, setTabs } = useWorkbenchState(library.rootPath, assetIds);
+	const { workbenchView, setWorkbenchView, tabs, setTabs, documentPositions } = useWorkbenchState(library.rootPath, assetIds);
 	const [location, setLocation] = useState<BrowseLocation>(ROOT_LOCATION);
 	const [revealAssetRequest, setRevealAssetRequest] = useState(0);
 	// The file open in the icon-mode preview overlay. List mode has tabs instead.
@@ -1589,6 +1589,7 @@ export function App(): React.JSX.Element {
 				onOpenAsset={openReference}
 				onAddToChat={attachToChat}
 				registerMarkdown={navigation.registerMarkdown}
+				documentPositions={iconMode ? undefined : documentPositions}
 				gradeHost={gradeHost}
 				outlineHost={outlineHost}
 				grading={grading && asset.assetId === viewedAssetId}

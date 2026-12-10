@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useState, type SetStateAction } from "react";
 import { readWorkspacePreference, writeWorkspacePreference } from "../library/workspace-storage.ts";
 import { emptyAssetTabs, pruneTabs, type AssetTabs } from "./asset-tabs.ts";
+import type { DocumentTabPositions } from "./preview/document-tab-position.ts";
 
 type WorkbenchView = "library" | "table" | "graph";
 
@@ -31,6 +32,13 @@ export function useWorkbenchState(root: string | null, assetIds: ReadonlySet<str
 	const [state, setState] = useState(() => ({ root, ...readWorkbench(root) }));
 	const current = state.root === root ? state : emptyWorkbench;
 	const tabs = useMemo(() => pruneTabs(current.tabs, (id) => assetIds.has(id)), [current.tabs, assetIds]);
+	const documentPositions = useMemo<DocumentTabPositions>(() => new Map(), [root]);
+
+	useLayoutEffect(() => {
+		for (const id of documentPositions.keys()) {
+			if (!tabs.ids.includes(id)) documentPositions.delete(id);
+		}
+	}, [documentPositions, tabs.ids]);
 
 	useLayoutEffect(() => {
 		// A library reset includes its complete asset list. Load that library before saving any state.
@@ -48,6 +56,7 @@ export function useWorkbenchState(root: string | null, assetIds: ReadonlySet<str
 	return {
 		workbenchView: current.workbenchView,
 		tabs,
+		documentPositions,
 		setWorkbenchView: (workbenchView: WorkbenchView) => {
 			setState((previous) => {
 				if (previous.root !== root || previous.workbenchView === workbenchView) return previous;

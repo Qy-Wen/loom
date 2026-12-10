@@ -7,6 +7,7 @@ import { useLocale } from "../../locale.tsx";
 import { assetPreviewUrl, extensionOf } from "../../assets/asset-utils.ts";
 import { isGradeableImage, isGradeableVideo } from "@loom/core/grade";
 import type { RegisterMarkdownHistory } from "../asset-history.ts";
+import type { DocumentTabPositions } from "./document-tab-position.ts";
 import { FavoriteButton } from "./favorite-button.tsx";
 import { MediaFullscreenButton, MediaViewport } from "./media-viewport.tsx";
 
@@ -60,6 +61,7 @@ export function AssetPreview({
 	onOpenAsset,
 	onAddToChat,
 	registerMarkdown,
+	documentPositions,
 	gradeHost = null,
 	outlineHost = null,
 	grading = false,
@@ -74,6 +76,7 @@ export function AssetPreview({
 	onOpenAsset?: (assetId: string, heading?: string) => void;
 	onAddToChat?: (selection: TextSelectionAttachment) => void;
 	registerMarkdown?: RegisterMarkdownHistory;
+	documentPositions?: DocumentTabPositions;
 	gradeHost?: HTMLElement | null;
 	outlineHost?: HTMLElement | null;
 	grading?: boolean;
@@ -133,7 +136,8 @@ export function AssetPreview({
 		return (
 			<Suspense fallback={<div className="preview-loading" role="status">{t.preview.loadingText}</div>}>
 				<MarkdownEditor key={asset.assetId} asset={asset} assets={assets} favorite={favorite} onToggleFavorite={onToggleFavorite}
-					onOpenAsset={onOpenAsset} onAddToChat={onAddToChat} registerMarkdown={registerMarkdown} outlineHost={outlineHost} />
+					onOpenAsset={onOpenAsset} onAddToChat={onAddToChat} registerMarkdown={registerMarkdown}
+					documentPositions={documentPositions} outlineHost={outlineHost} />
 			</Suspense>
 		);
 	}
@@ -141,7 +145,8 @@ export function AssetPreview({
 	if (html || isPlainTextFile(asset.filename)) {
 		return (
 			<Suspense fallback={<div className="preview-loading" role="status">{t.common.loading}</div>}>
-				<TextWorkbench key={`${html}:${asset.assetId}`} asset={asset} html={html} favorite={favorite} onToggleFavorite={onToggleFavorite} />
+				<TextWorkbench key={`${html}:${asset.assetId}`} asset={asset} html={html} favorite={favorite}
+					onToggleFavorite={onToggleFavorite} documentPositions={documentPositions} />
 			</Suspense>
 		);
 	}

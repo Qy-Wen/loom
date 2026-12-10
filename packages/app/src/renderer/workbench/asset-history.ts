@@ -1,9 +1,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import type { StateEffect } from "@codemirror/state";
+import type { EditorLocation } from "./preview/editor-location.ts";
 
-export type MarkdownPlace =
-	| { heading: string }
-	| { selection: { anchor: number; head: number }; scroll: StateEffect<unknown> };
+export type MarkdownPlace = { heading: string } | EditorLocation;
 
 export interface MarkdownHistoryView {
 	capture(): MarkdownPlace;

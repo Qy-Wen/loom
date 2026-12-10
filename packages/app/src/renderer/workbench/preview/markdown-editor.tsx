@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { foldedRanges, foldEffect, unfoldEffect } from "@codemirror/language";
 import type { Text } from "@codemirror/state";
 import type { TextSelectionAttachment } from "@loom/agent";
 import type { Asset } from "@loom/core";
@@ -9,6 +10,8 @@ import { useLocale } from "../../locale.tsx";
 import { createMarkdownEditor, type MarkdownEditor as MarkdownEditorHandle, type MarkdownMode } from "./codemirror-markdown.ts";
 import type { RegisterMarkdownHistory } from "../asset-history.ts";
 import { DocumentModeButton } from "./document-mode-button.tsx";
+import type { DocumentTabPositions } from "./document-tab-position.ts";
+import { captureEditorLocation, restoreEditorLocation } from "./editor-location.ts";
 import { FavoriteButton } from "./favorite-button.tsx";
 import { markdownFindIconPath } from "./markdown-find.ts";
 import { MarkdownOutline } from "./markdown-outline.tsx";
@@ -34,7 +37,7 @@ function readDefaultFoldLevel(): MarkdownDefaultFoldLevel {
 }
 
 /** One text, save session and CodeMirror view for live editing, reading and source editing. */
-export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOpenAsset, onAddToChat, registerMarkdown, outlineHost }: {
+export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOpenAsset, onAddToChat, registerMarkdown, documentPositions, outlineHost }: {
 	asset: Asset;
 	assets: Asset[];
 	favorite: boolean;
@@ -42,6 +45,7 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 	onOpenAsset?: (assetId: string, heading?: string) => void;
 	onAddToChat?: (selection: TextSelectionAttachment) => void;
 	registerMarkdown?: RegisterMarkdownHistory;
+	documentPositions?: DocumentTabPositions;
 	outlineHost: HTMLElement | null;
 }): React.JSX.Element {
 	const { assetId, filename, modifiedAt, relativePath } = asset;
@@ -51,8 +55,12 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 	const [failure, setFailure] = useState<string | null>(null);
 	const [actionIssue, setActionIssue] = useState<string | null>(null);
 	const [pickReference, setPickReference] = useState<((file: Asset) => void) | null>(null);
-	const [reading, setReading] = useState(false);
-	const [source, setSource] = useState(false);
+	const [preferredMode, setPreferredMode] = useState<MarkdownMode>(() => {
+		const position = documentPositions?.get(assetId);
+		return position?.kind === "markdown" ? position.mode : "edit";
+	});
+	const preferredModeRef = useRef(preferredMode);
+	preferredModeRef.current = preferredMode;
 	const [findOpen, setFindOpen] = useState(false);
 	const [optionsOpen, setOptionsOpen] = useState(false);
 	const [outlineDocument, setOutlineDocument] = useState<Text | null>(null);
@@ -69,7 +77,7 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 	addToChatRef.current = onAddToChat;
 	const canAddToChat = !!onAddToChat;
 	const access = markdownAccess(save?.byteLength ?? asset.size);
-	const mode: MarkdownMode = access === "read" || reading ? "read" : access === "source" || source ? "source" : "edit";
+	const mode: MarkdownMode = access === "read" || preferredMode === "read" ? "read" : access === "source" ? "source" : preferredMode;
 	const modeRef = useRef(mode);
 	modeRef.current = mode;
 
@@ -103,6 +111,20 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 			});
 		};
 	}, [save, assetId]);
+
+	useLayoutEffect(() => () => {
+		const view = editorRef.current?.view;
+		if (!documentPositions || !view?.dom.isConnected) return;
+		const level = readDefaultFoldLevel();
+		const ranges: { from: number; to: number }[] = [];
+		foldedRanges(view.state).between(0, view.state.doc.length, (from, to) => { ranges.push({ from, to }); });
+		documentPositions.set(assetId, {
+			kind: "markdown",
+			mode: preferredModeRef.current,
+			location: captureEditorLocation(view),
+			folds: level || ranges.length ? { doc: view.state.doc, level, ranges } : undefined,
+		});
+	}, [assetId, documentPositions]);
 
 	useEffect(() => {
 		const host = hostRef.current;
@@ -148,23 +170,32 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 		editorRef.current = editor;
 		const { view } = editor;
 		setOutlineDocument(view.state.doc);
+		const position = documentPositions?.get(assetId);
+		if (position?.kind === "markdown") {
+			const folds = position.folds;
+			if (folds && folds.level === readDefaultFoldLevel() && view.state.doc.eq(folds.doc)) {
+			const effects: ReturnType<typeof foldEffect.of>[] = [];
+				foldedRanges(view.state).between(0, view.state.doc.length, (from, to) => {
+				effects.push(unfoldEffect.of({ from, to }));
+				});
+			for (const range of folds.ranges) effects.push(foldEffect.of(range));
+				view.dispatch({ effects });
+			}
+			// Register after the tab restore so an explicit history or heading jump takes precedence.
+			restoreEditorLocation(view, position.location);
+		}
 		let scroll = view.scrollSnapshot();
 		const rememberScroll = () => { scroll = view.scrollSnapshot(); };
 		if (registerMarkdown) view.scrollDOM.addEventListener("scroll", rememberScroll, { passive: true });
 		const unregister = registerMarkdown?.(assetId, {
 			capture: () => {
+				if (view.dom.isConnected) return captureEditorLocation(view);
 				const { anchor, head } = view.state.selection.main;
-				return { selection: { anchor, head }, scroll: view.dom.isConnected ? view.scrollSnapshot() : scroll };
+				return { selection: { anchor, head }, scroll };
 			},
 			restore: (place) => {
 				if ("heading" in place) editor.scrollToHeading(place.heading);
-				else {
-					const length = view.state.doc.length;
-					view.dispatch({
-						selection: { anchor: Math.min(place.selection.anchor, length), head: Math.min(place.selection.head, length) },
-						effects: place.scroll,
-					});
-				}
+				else restoreEditorLocation(view, place);
 			},
 		});
 		return () => {
@@ -173,7 +204,7 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 			editorRef.current = null;
 			editor.destroy();
 		};
-	}, [save, assetId, t, registerMarkdown, canAddToChat]);
+	}, [save, assetId, t, registerMarkdown, documentPositions, canAddToChat]);
 
 	useEffect(() => { editorRef.current?.setLabel(t.preview.editorLabel(filename)); }, [filename, t]);
 	useEffect(() => {
@@ -226,7 +257,7 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 	</>;
 	if (!save) return <div className="preview-loading">{t.preview.loadingMarkdown}</div>;
 	const flush = () => { void save.flush().catch(() => undefined); };
-	const toggleReading = () => { flush(); setSource(false); setReading(mode !== "read"); };
+	const toggleReading = () => { flush(); setPreferredMode(mode === "read" ? "edit" : "read"); };
 	const toggleLabel = mode === "read" ? t.preview.editMode : t.preview.readingMode;
 	const view = editorRef.current?.view;
 	return <>
@@ -237,7 +268,7 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 					onMouseDown={(event) => event.preventDefault()} onToggle={toggleReading} />
 				{mode !== "read" && <button type="button" aria-label={t.preview.sourceMode} data-tooltip={t.preview.sourceMode}
 					aria-pressed={mode === "source"} disabled={access === "source"} onMouseDown={(event) => event.preventDefault()}
-					onClick={() => { flush(); setSource((on) => !on); }}>
+					onClick={() => { flush(); setPreferredMode(mode === "source" ? "edit" : "source"); }}>
 					<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-15-2 18" /></svg>
 				</button>}
 				{mode !== "read" && <button type="button" aria-label={t.preview.insertLabel} data-tooltip={t.preview.insertLabel}

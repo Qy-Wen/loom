@@ -1,13 +1,28 @@
 import type { Asset } from "@loom/core";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocale } from "../../locale.tsx";
+import type { TextTabPosition } from "./document-tab-position.ts";
 import { FindBar } from "./find-bar.tsx";
 
 const previewLimit = 2 * 1024 * 1024;
 
-export function TextPreview({ asset, url }: { asset: Asset; url: string }): React.JSX.Element {
+export function TextPreview({ asset, url, position }: {
+	asset: Asset;
+	url: string;
+	position: TextTabPosition;
+}): React.JSX.Element {
 	const { t } = useLocale();
+	const { assetId } = asset;
 	const contentRef = useRef<HTMLPreElement>(null);
+	const mountContent = useCallback((element: HTMLPreElement | null) => {
+		if (!element) return;
+		contentRef.current = element;
+		if (position.preview) element.scrollTo(position.preview.left, position.preview.top);
+		return () => {
+			position.preview = { top: element.scrollTop, left: element.scrollLeft };
+			contentRef.current = null;
+		};
+	}, [position]);
 	const [content, setContent] = useState<string | null>(null);
 	const [failure, setFailure] = useState<string | null>(null);
 	const tooLarge = asset.size > previewLimit;
@@ -41,8 +56,8 @@ export function TextPreview({ asset, url }: { asset: Asset; url: string }): Reac
 	if (content === null) return <div className="preview-loading" role="status">{t.preview.loadingText}</div>;
 	return (
 		<>
-			<FindBar rootRef={contentRef} assetId={asset.assetId} documentKey={content} />
-			<pre className="text-preview" ref={contentRef}>{content}</pre>
+			<FindBar rootRef={contentRef} assetId={assetId} documentKey={content} />
+			<pre className="text-preview" ref={mountContent}>{content}</pre>
 		</>
 	);
 }

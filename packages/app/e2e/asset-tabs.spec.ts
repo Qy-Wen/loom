@@ -158,6 +158,85 @@ test("canvas and Markdown previews can be pinned and unpinned from the tab menu"
 	await expect(tab("Third.md")).toHaveAccessibleDescription("Pinned tab");
 });
 
+test("document tabs retain their mode and position until closed", async ({ loomPage: page, electronApp }) => {
+	test.skip(!electronApp, "isolated Electron required");
+	const rootPath = () => page.evaluate(async () => (await window.loom.getLibrarySnapshot()).rootPath);
+	await expect.poll(rootPath).toBeTruthy();
+	const root = (await rootPath())!;
+	const markdown = "Guide.md";
+	const text = "Notes.txt";
+	const paragraphs = Array.from({ length: 140 }, (_, index) => `Guide paragraph ${index}`);
+	const notes = Array.from({ length: 200 }, (_, index) => `Notes line ${index}`);
+	await Promise.all([
+		writeFile(join(root, markdown), `## Details\n\n${paragraphs.join("\n\n")}`),
+		writeFile(join(root, text), notes.join("\n")),
+	]);
+	await page.evaluate(() => localStorage.setItem("loom.markdown.defaultFold", "2"));
+	const open = (name: string) => page.locator(".library-sidebar .asset-row").filter({ hasText: name }).click({ button: "middle" });
+	const tab = (name: string) => page.getByRole("tablist", { name: "Open files" }).getByRole("tab", { name, exact: true });
+	const scroller = page.locator(".markdown-editor-input .cm-scroller");
+	const textPreview = page.locator(".text-preview");
+	const textSource = page.locator(".source-editor .cm-scroller");
+	const textToolbar = page.getByRole("toolbar", { name: "Text view" });
+	const markdownToolbar = page.getByRole("toolbar", { name: "Markdown view" });
+	const markdownEditor = page.getByRole("textbox", { name: `Edit ${markdown}` });
+	const details = page.getByRole("button", { name: "Section contents of Details", exact: true });
+	const readingMode = markdownToolbar.getByRole("button", { name: "Reading mode", exact: true });
+	const markerOffset = (viewport: typeof scroller, text: string) => viewport.evaluate((element, text) => {
+		const line = [...element.querySelectorAll(".cm-line")].find((line) => line.textContent === text);
+		return line ? Math.round(line.getBoundingClientRect().top - element.getBoundingClientRect().top) : null;
+	}, text);
+	async function positionLine(viewport: typeof scroller, text: string, scrollTop: number) {
+		await viewport.evaluate((element, top) => { element.scrollTop = top; }, scrollTop);
+		await viewport.getByText(text, { exact: true }).evaluate((line) => {
+			const scroll = line.closest(".cm-scroller")!;
+			scroll.scrollTop += line.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 35;
+		});
+		await expect.poll(() => markerOffset(viewport, text)).toBe(35);
+	}
+
+	await open(markdown);
+	await readingMode.click();
+	await expect(details).toHaveAttribute("aria-expanded", "false");
+	await details.click();
+	await positionLine(scroller, paragraphs[30], 1300);
+
+	await open(text);
+	await textPreview.evaluate((element) => { element.scrollTop = 800; });
+	const textTop = await textPreview.evaluate((element) => element.scrollTop);
+	expect(textTop).toBeGreaterThan(500);
+
+	await tab(markdown).click();
+	await expect(markdownEditor).toHaveAttribute("aria-readonly", "true");
+	await expect.poll(async () => Math.abs((await markerOffset(scroller, paragraphs[30]) ?? Infinity) - 35)).toBeLessThan(3);
+	await tab(text).click();
+	await expect.poll(() => textPreview.evaluate((element) => element.scrollTop)).toBe(textTop);
+
+	await textToolbar.getByRole("button", { name: "Edit mode", exact: true }).click();
+	await expect(page.getByRole("textbox", { name: `Edit ${text}` })).toBeFocused();
+	await positionLine(textSource, notes[55], 800);
+	await tab(markdown).click();
+	await markdownToolbar.getByRole("button", { name: "Edit mode", exact: true }).click();
+	await tab(text).click();
+	await expect(textToolbar.getByRole("button", { name: "Preview mode", exact: true })).toBeVisible();
+	await expect.poll(async () => Math.abs((await markerOffset(textSource, notes[55]) ?? Infinity) - 35)).toBeLessThan(3);
+	await tab(text).click({ button: "middle" });
+	await expect(tab(text)).toHaveCount(0);
+	await open(text);
+	await expect(textPreview).toBeVisible();
+	await expect.poll(() => textPreview.evaluate((element) => element.scrollTop)).toBe(0);
+
+	await tab(markdown).click();
+	await expect(markdownEditor).toHaveAttribute("aria-readonly", "false");
+	await readingMode.click();
+	await tab(markdown).click({ button: "middle" });
+	await expect(tab(markdown)).toHaveCount(0);
+	await open(markdown);
+	await expect(readingMode).toBeVisible();
+	await expect(details).toHaveAttribute("aria-expanded", "false");
+	await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(0);
+});
+
 test("files dragged from the tree into the tab strip open as previews", async ({ loomPage: page, electronApp }) => {
 	test.skip(!electronApp, "isolated Electron required");
 	const rootPath = () => page.evaluate(async () => (await window.loom.getLibrarySnapshot()).rootPath);

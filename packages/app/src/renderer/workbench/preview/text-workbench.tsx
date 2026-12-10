@@ -9,11 +9,13 @@ import { Annotation, EditorState, Transaction, type Extension } from "@codemirro
 import { drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type { Asset } from "@loom/core";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TEXT_FILE_EDIT_LIMIT_BYTES } from "../../../shared/text-file.ts";
 import { assetPreviewUrl, extensionOf } from "../../assets/asset-utils.ts";
 import { useLocale } from "../../locale.tsx";
 import { DocumentModeButton } from "./document-mode-button.tsx";
+import type { DocumentTabPositions, TextTabPosition } from "./document-tab-position.ts";
+import { captureEditorLocation, restoreEditorLocation } from "./editor-location.ts";
 import { FavoriteButton } from "./favorite-button.tsx";
 import { HtmlPagePreview } from "./html-page-preview.tsx";
 import { formatJson, unescapeJson, type JsonFormatResult } from "./json-format.ts";
@@ -56,26 +58,42 @@ function flush(save: TextFileSave): void {
 	void save.flush().catch(() => undefined);
 }
 
-export function TextWorkbench({ asset, html: renderHtml, favorite, onToggleFavorite }: {
+export function TextWorkbench({ asset, html: renderHtml, favorite, onToggleFavorite, documentPositions }: {
 	asset: Asset;
 	html: boolean;
 	favorite: boolean;
 	onToggleFavorite: () => void;
+	documentPositions?: DocumentTabPositions;
 }): React.JSX.Element {
 	const { t } = useLocale();
 	const { assetId, filename, modifiedAt, size } = asset;
 	const files = renderHtml ? htmlFiles : textFiles;
 	const sessionKey = `${renderHtml ? "html" : "text"}:${assetId}`;
-	const [editing, setEditing] = useState(false);
-	const [switching, setSwitching] = useState(false);
+	const [position] = useState<TextTabPosition>(() => {
+		const saved = documentPositions?.get(assetId);
+		return saved?.kind === "text" ? saved : { kind: "text", editing: false };
+	});
 	const [save, setSave] = useState<TextFileSave | null>(() => sessions.get(sessionKey) ?? null);
+	const readOnly = Math.max(save?.byteLength ?? 0, save?.dirty ? 0 : size) > TEXT_FILE_EDIT_LIMIT_BYTES;
+	const [editing, setEditing] = useState(position.editing && !readOnly);
+	const [switching, setSwitching] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [formatError, setFormatError] = useState<string | null>(null);
 	const [loadAttempt, retryLoad] = useState(0);
 	const [, renderSaveState] = useState(0);
 	const hostRef = useRef<HTMLDivElement>(null);
 	const viewRef = useRef<EditorView | null>(null);
-	const readOnly = Math.max(save?.byteLength ?? 0, save?.dirty ? 0 : size) > TEXT_FILE_EDIT_LIMIT_BYTES;
+	const focusOnEdit = useRef(false);
+
+	useLayoutEffect(() => {
+		if (!documentPositions) return;
+		position.editing = editing;
+		documentPositions.set(assetId, position);
+		return () => {
+			const view = viewRef.current;
+			if (editing && view?.dom.isConnected && !hostRef.current?.hidden) position.editor = captureEditorLocation(view);
+		};
+	}, [assetId, documentPositions, editing, position]);
 
 	useEffect(() => {
 		if (!editing || save) return;
@@ -159,13 +177,21 @@ export function TextWorkbench({ asset, html: renderHtml, favorite, onToggleFavor
 	}, [text]);
 
 	useEffect(() => {
-		if (editing) viewRef.current?.focus();
-	}, [editing, save]);
+		const view = viewRef.current;
+		if (!editing || !view) return;
+		if (position.editor) restoreEditorLocation(view, position.editor);
+		if (focusOnEdit.current) {
+			focusOnEdit.current = false;
+			view.focus();
+		}
+	}, [editing, position, save]);
 
 	async function showPreview(): Promise<void> {
 		setSwitching(true);
 		try {
 			await save?.flush();
+			const view = viewRef.current;
+			if (view?.dom.isConnected) position.editor = captureEditorLocation(view);
 			setFormatError(null);
 			setEditing(false);
 		} catch { /* The save status offers recovery in the editor. */ }
@@ -210,7 +236,10 @@ export function TextWorkbench({ asset, html: renderHtml, favorite, onToggleFavor
 				<DocumentModeButton previewing={!editing} label={editing ? t.preview.previewMode : t.preview.editMode}
 					disabled={switching || (!editing && readOnly)} onToggle={() => {
 						if (editing) void showPreview();
-						else setEditing(true);
+						else {
+							focusOnEdit.current = true;
+							setEditing(true);
+						}
 					}} />
 				{editing && isJson && !readOnly && <>
 					<button type="button" aria-label={t.preview.formatJson} data-tooltip={t.preview.formatJson}
@@ -230,7 +259,7 @@ export function TextWorkbench({ asset, html: renderHtml, favorite, onToggleFavor
 			</div>
 			{readOnly && <div className="markdown-mode-notice" role="note">{t.preview.editorReadOnly}</div>}
 			{!editing && (renderHtml ? <HtmlPagePreview src={url.href} title={title} readOnly={readOnly} />
-				: <TextPreview asset={asset} url={url.href} />)}
+				: <TextPreview asset={asset} url={url.href} position={position} />)}
 			<div className="source-editor" ref={hostRef} hidden={!editing || !save || readOnly} />
 			{editing && !save && (error
 				? <div className="markdown-editor-status" role="alert"><span className="markdown-editor-problem">{error}</span><button type="button" onClick={() => retryLoad((attempt) => attempt + 1)}>{t.preview.editorRetry}</button></div>
