@@ -440,8 +440,39 @@ test("responsive HTML embeds lay out at the Markdown column width", async ({ loo
 	expect(before).toBeLessThan(1120);
 	await expect.poll(sizing, { timeout: HTML_PREVIEW_LOAD_TIMEOUT }).toEqual({ viewport: before, content: before });
 
+	const divider = (await page.locator(".side-resize").boundingBox())!;
+	const x = divider.x + divider.width / 2;
+	const y = divider.y + divider.height / 2;
+	const heightTrace = await frame.evaluateHandle((node) => {
+		let start = 0;
+		let max = 0;
+		const observer = new ResizeObserver(() => { max = Math.max(max, node.getBoundingClientRect().height); });
+		return {
+			start() {
+				start = max = node.getBoundingClientRect().height;
+				observer.observe(node);
+			},
+			finish() { observer.disconnect(); return max - start; },
+		};
+	});
+	await page.mouse.move(x, y);
+	await page.mouse.down();
+	try {
+		await page.mouse.move(x - 140, y, { steps: 8 });
+		await expect.poll(columnWidth).toBeLessThan(before - 100);
+		await expect.poll(async () => (await guest.boundingBox())?.width ?? Infinity).toBeLessThan(before - 100);
+		expect(await sizing()).toEqual({ viewport: before, content: before });
+		await heightTrace.evaluate((trace) => trace.start());
+	} finally {
+		await page.mouse.up();
+	}
+	const draggedWidth = await columnWidth();
+	await expect.poll(sizing).toEqual({ viewport: draggedWidth, content: draggedWidth });
+	expect(await heightTrace.evaluate((trace) => trace.finish())).toBeLessThan(3);
+	await heightTrace.dispose();
+
 	await electronApp!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(920, 800));
-	await expect.poll(columnWidth).toBeLessThan(before);
+	await expect.poll(columnWidth).toBeLessThan(draggedWidth);
 	const after = await columnWidth();
 	await expect.poll(sizing).toEqual({ viewport: after, content: after });
 });
