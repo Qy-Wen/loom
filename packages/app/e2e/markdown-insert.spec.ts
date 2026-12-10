@@ -411,6 +411,41 @@ test("visible HTML wiki embeds run scripts and keep their guest across Markdown 
 	expect(await delayed.evaluate((node) => node.getBoundingClientRect().height)).toBe(height);
 });
 
+test("responsive HTML embeds lay out at the Markdown column width", async ({ loomPage: page, electronApp }) => {
+	test.skip(!electronApp, "isolated Electron required");
+	const root = await libraryPath(page);
+	await writeFile(join(root, "diagram.html"), `<!doctype html><style>
+		body { margin: 0; }
+		section { overflow: hidden; }
+		main { width: 1120px; height: 600px; transform-origin: top left; }
+	</style><section><main>Responsive diagram</main></section><script>
+		const frame = document.querySelector('section');
+		const diagram = document.querySelector('main');
+		function fit() {
+			const scale = Math.min(1, innerWidth / 1120);
+			diagram.style.transform = 'scale(' + scale + ')';
+			frame.style.height = Math.ceil(600 * scale) + 'px';
+		}
+		addEventListener('resize', fit);
+		fit();
+	</script>`);
+	await writeFile(join(root, "commands.md"), "![[diagram.html]]");
+	await openNote(page);
+	const frame = page.locator(".markdown-embed-html");
+	const guest = frame.locator("webview");
+	const columnWidth = () => frame.evaluate((node) => node.clientWidth);
+	const sizing = () => inPreview(guest, `({ viewport: innerWidth,
+		content: Math.round(document.querySelector('main').getBoundingClientRect().width) })`);
+	const before = await columnWidth();
+	expect(before).toBeLessThan(1120);
+	await expect.poll(sizing, { timeout: HTML_PREVIEW_LOAD_TIMEOUT }).toEqual({ viewport: before, content: before });
+
+	await electronApp!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(920, 800));
+	await expect.poll(columnWidth).toBeLessThan(before);
+	const after = await columnWidth();
+	await expect.poll(sizing).toEqual({ viewport: after, content: after });
+});
+
 test("wide and tall HTML embeds scale to the Markdown width and grow with their content", async ({ loomPage: page, electronApp }) => {
 	test.skip(!electronApp, "isolated Electron required");
 	const root = await libraryPath(page);

@@ -25,12 +25,12 @@ window.addEventListener("DOMContentLoaded", () => {
 		viewportHeight = window.innerHeight;
 		const overflowing = width > scroller.clientWidth || height > scroller.clientHeight;
 		resizingPasses = resized && overflowing ? resizingPasses + 1 : 0;
-		if (width === previousWidth && height === previousHeight) return;
+		if (!resized && width === previousWidth && height === previousHeight) return;
 		previousWidth = width;
 		previousHeight = height;
 		// Layout tied to viewport units can keep expanding each time the guest grows.
 		const unstable = resizingPasses >= 4;
-		ipcRenderer.sendToHost("html-preview-size", { width, height, unstable });
+		ipcRenderer.sendToHost("html-preview-size", { width, height, viewportWidth, viewportHeight, unstable });
 		if (unstable) {
 			resize.disconnect();
 			mutations.disconnect();

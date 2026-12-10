@@ -6,3 +6,9 @@ export interface HtmlPreviewSize {
 	width: number;
 	height: number;
 }
+
+export interface HtmlPreviewMeasurement extends HtmlPreviewSize {
+	viewportWidth: number;
+	viewportHeight: number;
+	unstable: boolean;
+}
