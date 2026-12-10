@@ -420,6 +420,10 @@ body.library-resizing-regions, body.library-resizing-regions * { cursor: row-res
 }
 
 .folder-row {
+	gap: 0;
+	min-height: var(--lm-size-lg);
+	padding-block: 0;
+	padding-inline-end: 0;
 	cursor: default;
 }
 
@@ -445,21 +449,11 @@ body.library-resizing-regions, body.library-resizing-regions * { cursor: row-res
 }
 
 /* The highlight belongs to the folder's icon and name, not the arrow: it sits on the button, which keeps its own inset. */
-.folder-row {
-	gap: 0;
-	padding-right: 0;
-}
-
-.asset-list .folder-row {
-	min-height: var(--lm-size-lg);
-	padding-block: 0;
-}
-
-.asset-list .folder-main {
+.folder-row > .folder-main {
 	align-self: stretch;
 }
 
-.asset-list .asset-row {
+.asset-row {
 	padding-block: 3px;
 }
 
@@ -471,7 +465,7 @@ body.library-resizing-regions, body.library-resizing-regions * { cursor: row-res
 	padding-inline-start: calc(var(--tree-label-inset) + (var(--lm-size-sm) - var(--lm-size-xs)) / 2);
 }
 
-.asset-list .asset-row .asset-thumbnail {
+.asset-row > .asset-thumbnail {
 	width: var(--lm-size-lg);
 	height: var(--lm-size-lg);
 }

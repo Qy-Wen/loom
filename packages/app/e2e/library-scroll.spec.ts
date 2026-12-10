@@ -189,7 +189,26 @@ test("shortcut folders align and animate with the file tree in both display mode
 	}
 	await expect(shortcuts.locator(".favorites .asset-row")).toHaveCount(1);
 	await expect(shortcuts.locator(".library-tags .asset-row")).toHaveCount(1);
+	const assetGeometry = (row: Locator) => row.evaluate((element) => {
+		const thumbnail = element.querySelector(".asset-thumbnail")!.getBoundingClientRect();
+		return { rowHeight: element.getBoundingClientRect().height, width: thumbnail.width, height: thumbnail.height };
+	});
+	const fileGeometry = await assetGeometry(loomPage.locator(".asset-list .asset-row"));
+	for (const selector of [".favorites .asset-row", ".library-tags .asset-row"]) {
+		expect(await assetGeometry(shortcuts.locator(selector))).toEqual(fileGeometry);
+	}
 	await expectShortcutAlignment();
+	const hoverBar = async (button: Locator) => {
+		await button.hover();
+		return button.evaluate((element) => ({
+			height: element.getBoundingClientRect().height,
+			background: getComputedStyle(element).backgroundColor,
+		}));
+	};
+	const folder = loomPage.locator(".asset-list").getByRole("button", { name: "child", exact: true });
+	const tag = shortcuts.getByRole("button", { name: "Picked", exact: true });
+	expect(await hoverBar(tag)).toEqual(await hoverBar(folder));
+
 	await loomPage.getByRole("group", { name: "File display", exact: true }).getByRole("button", { name: "Icons", exact: true }).click();
 	await expectShortcutMotion(shortcuts.locator(".tags-label .folder-chevron"));
 	await expectShortcutAlignment();
@@ -327,6 +346,7 @@ test("favorites/tags and files scroll independently, resize with bounds, and pre
 	// With nothing to adjust, the divider is inert: no resize cursor, not focusable, and dragging does nothing.
 	await expect(separator).toHaveClass(/is-fixed/); await expect(separator).toHaveAttribute("aria-disabled", "true");
 	await expect(separator).not.toHaveAttribute("tabindex"); await expect(separator).toHaveCSS("cursor", "default");
+	await expect(top.locator(".favorites .asset-row")).toHaveCount(0);
 	const folded = await height(), fixedBox = (await separator.boundingBox())!;
 	await loomPage.mouse.move(fixedBox.x + fixedBox.width / 2, fixedBox.y + fixedBox.height / 2); await loomPage.mouse.down();
 	await expect(loomPage.locator("body")).not.toHaveClass(/library-resizing-regions/);
