@@ -13,9 +13,9 @@ export class DurableTrace {
 	readonly store: TraceStore;
 	private readonly secrets = new Set<string>();
 	private observation?: CommitObservation;
-	constructor(store: TraceStore, publish: (record: LoomTraceRecord) => void = () => {}, report: (error: unknown) => void = () => {}) {
+	constructor(store: TraceStore, publish: (record: LoomTraceRecord) => void = () => {}, report: (error: unknown) => void = () => {}, hasSubscriber?: () => boolean) {
 		this.store = store;
-		this.telemetry = new LiveTelemetry(store, this.privacy, { publish, report, summarize: traceStatus });
+		this.telemetry = new LiveTelemetry(store, this.privacy, { publish, report, hasSubscriber, summarize: traceStatus });
 	}
 	setSecrets(values: readonly string[]): void {
 		for (const value of values) if (value) this.secrets.add(value);

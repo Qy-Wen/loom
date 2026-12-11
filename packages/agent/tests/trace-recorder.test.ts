@@ -189,3 +189,25 @@ test("measurement observers cannot mutate or break persisted metrics, and secret
 		assert.equal(await recorder.startSpan({ name: "after-failure" }, () => result), result);
 	} finally { recorder.stop(); await rm(root, { recursive: true, force: true }); }
 });
+
+test("hasSubscriber skips live publishing while still persisting traces", async () => {
+	const root = await mkdtemp(join(tmpdir(), "loom-trace-subscriber-"));
+	const store = await TraceStore.open(root);
+	let published = 0;
+	let subscribed = false;
+	const recorder = new LiveTelemetry(store, new TracePrivacy(), {
+		publish: () => { published++; },
+		hasSubscriber: () => subscribed,
+	});
+	try {
+		await recorder.startSpan({ name: "root" }, async (rootSpan) => {
+			await rootSpan.startSpan({ name: "child-1" }, () => {});
+			assert.equal(published, 0);
+			subscribed = true;
+			await rootSpan.startSpan({ name: "child-2" }, () => {});
+		});
+		assert.ok(published > 0);
+		const saved = store.list(5)[0]!;
+		assert.deepEqual(saved.spans.map((span) => span.name), ["root", "child-1", "child-2"]);
+	} finally { recorder.stop(); await rm(root, { recursive: true, force: true }); }
+});

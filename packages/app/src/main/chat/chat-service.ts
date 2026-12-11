@@ -68,8 +68,12 @@ export class ChatService {
 	#usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 	#trace?: DurableTrace;
 	#tracePublisher?: (record: LoomTraceRecord | null) => void;
+	#hasTraceSubscriber?: () => boolean;
 	/** Enable local tracing before opening a library. Diagnostics never cross the Chat transport. */
-	setTracePublisher(publish: (record: LoomTraceRecord | null) => void) { this.#tracePublisher = publish; }
+	setTracePublisher(publish: (record: LoomTraceRecord | null) => void, hasSubscriber?: () => boolean) {
+		this.#tracePublisher = publish;
+		this.#hasTraceSubscriber = hasSubscriber;
+	}
 	listTraces(limit = 40, before?: { at: number; id: string }): LoomTraceRecord[] { return this.#trace?.store.list(limit, before) ?? []; }
 	getTrace(id: string): LoomTraceRecord | undefined { return this.#trace?.store.get(id); }
 	async listTraceConversations(before?: { at: number; id: string }): Promise<LoomTraceConversation[]> {
@@ -134,7 +138,7 @@ export class ChatService {
 		await this.close();
 		if (this.#tracePublisher) {
 			try {
-				this.#trace = new DurableTrace(await TraceStore.open(root), (record) => this.#tracePublisher?.(record), () => { /* Diagnostics must not fail a run. */ });
+				this.#trace = new DurableTrace(await TraceStore.open(root), (record) => this.#tracePublisher?.(record), () => { /* Diagnostics must not fail a run. */ }, () => this.#hasTraceSubscriber?.() ?? true);
 				this.#trace.setSecrets([...this.#chatSecrets]);
 			} catch { /* A read-only/unavailable diagnostic store does not prevent opening Chat. */ }
 		}
@@ -158,7 +162,9 @@ export class ChatService {
 		if (this.#trace) {
 			try {
 				this.#trace.attach(this.runtime.harness);
-				for (const record of this.#trace.store.list().reverse()) this.#tracePublisher?.(record);
+				if (this.#hasTraceSubscriber?.() ?? true) {
+					for (const record of this.#trace.store.list().reverse()) this.#tracePublisher?.(record);
+				}
 			}
 			catch { this.#trace.stop(); this.#trace = undefined; }
 		}

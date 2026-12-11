@@ -49,7 +49,7 @@ import { stageComposerInput, takeComposerImages } from "./composer/composer-imag
 import { importComposerFiles } from "./composer/composer-import.ts";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, screen, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from "electron";
 import { applyAppIcon, loadAppIcon } from "./desktop/app-icon.ts";
-import { publishDevTrace, publishDevTraceLanguage, registerDevTraceIpc } from "./dev-trace-window.ts";
+import { hasDevTraceSubscriber, publishDevTrace, publishDevTraceLanguage, registerDevTraceIpc } from "./dev-trace-window.ts";
 import { clearLibraryClipboard, clipboardHasFiles, readFileClipboard, readLibraryClipboard, writeLibraryClipboard } from "./desktop/file-clipboard.ts";
 import { pasteConflictResolver, resolvePasteConflict } from "./desktop/paste-conflicts.ts";
 import { type AgentServer, startAgentServer } from "./chat/agent-server.ts";
@@ -1513,7 +1513,7 @@ app
 			openRestored: async (path) => { await applyOpenedLibrary(path); },
 		}, publishCloudBackup, createObjectStore, configFile("cloud-backup-state.json"));
 		registerCloudBackupIpc(cloudBackup);
-		requireChat().setTracePublisher(publishDevTrace);
+		requireChat().setTracePublisher(publishDevTrace, hasDevTraceSubscriber);
 		registerDevTraceIpc(join(import.meta.dirname, "../preload/dev-trace.mjs"), {
 			listTraces: (limit, before) => requireChat().listTraces(limit, before),
 			getTrace: (id) => requireChat().getTrace(id),

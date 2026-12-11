@@ -31,6 +31,10 @@ let win: BrowserWindow | null = null;
 let ipcReady = false;
 let preloadPath = "";
 
+export function hasDevTraceSubscriber(): boolean {
+	return Boolean(win && !win.isDestroyed());
+}
+
 export function publishDevTrace(record: DevTraceRecord | null): void {
 	if (win && !win.isDestroyed()) win.webContents.send(DEV_TRACE_IPC.trace, record);
 }

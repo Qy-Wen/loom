@@ -12,6 +12,8 @@ type ActiveTrace = { record: LoomTraceRecord; dirty: boolean };
 
 type RecorderOptions = {
 	publish?: (record: LoomTraceRecord) => void;
+	/** Avoid cloning full trace records when no live subscriber is attached. */
+	hasSubscriber?: () => boolean;
 	report?: (error: unknown) => void;
 	summarize?: (record: LoomTraceRecord) => LoomTraceStatus;
 	/** Synchronous, detached measurement snapshots for diagnostics and native adapter conformance. */
@@ -33,11 +35,13 @@ export class LiveTelemetry implements TelemetryContext {
 	readonly store: TraceStore;
 	readonly privacy: TracePrivacy;
 	private readonly publish: (record: LoomTraceRecord) => void;
+	private readonly hasSubscriber: () => boolean;
 	private readonly report: (error: unknown) => void;
 	private readonly summarize: (record: LoomTraceRecord) => LoomTraceStatus;
 	private readonly onMeasurement?: RecorderOptions["onMeasurement"];
 	constructor(store: TraceStore, privacy: TracePrivacy, options: RecorderOptions = {}) {
 		this.store = store; this.privacy = privacy; this.publish = options.publish ?? (() => {}); this.report = options.report ?? (() => {});
+		this.hasSubscriber = options.hasSubscriber ?? (options.publish ? () => true : () => false);
 		this.summarize = options.summarize ?? spanStatus;
 		this.onMeasurement = options.onMeasurement;
 		this.cleanup = setInterval(() => this.observe(() => store.prune()), 60_000);
@@ -197,7 +201,7 @@ export class LiveTelemetry implements TelemetryContext {
 			active.record.revision++;
 			if (!this.persist(() => this.store.save(active.record))) return;
 			active.dirty = false;
-			this.observe(() => this.publish(structuredClone(active.record)));
+			if (this.hasSubscriber()) this.observe(() => this.publish(structuredClone(active.record)));
 			if (active.record.status !== "running" && active.record.spans.every((span) => span.endedMs !== undefined)) this.traces.delete(id);
 		});
 		for (const [key, metric] of this.measurements) {
