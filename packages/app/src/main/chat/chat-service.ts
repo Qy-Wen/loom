@@ -292,7 +292,7 @@ export class ChatService {
 				const admitted = await conversation.commit(async (tx) => {
 					const live = await tx.doc(LiveDoc, conversation.id);
 					if (live.run === undefined && (live.compactions?.length ?? 0) > 0) throw new ConversationBusy(conversation.id);
-					return conversation.submit(tx, { type: "input", content, whenBusy: options.whenBusy ?? "reject", requestId, entry: { kind: "loom.user", data: { text: body, clientMessageId: options.clientMessageId ?? "" } } });
+					return conversation.admit(tx, { type: "input", content, whenBusy: options.whenBusy ?? "reject", requestId, entry: { kind: "loom.user", data: { text: body, clientMessageId: options.clientMessageId ?? "" } } });
 				}, context);
 				const submission = await runtime.harness.submission(admitted, context);
 				if (!submission) throw new Error("Admitted submission was not found.");

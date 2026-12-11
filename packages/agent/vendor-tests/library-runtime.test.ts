@@ -50,7 +50,7 @@ test("library owner creates, lists, renames, archives, and reopens committed met
 			await owner.close(context);
 			owner = await LibraryRuntime.open(path, options(), context);
 			assert.equal((await owner.harness.conversation(first.id, context))?.id, first.id);
-			assert.deepEqual(await owner.harness.snapshot(LoomConversationDoc, first.id, context), { title: "Project", archived: true, hidden: false, createdAt: (await owner.harness.snapshot(LoomConversationDoc, first.id, context))!.createdAt });
+			assert.deepEqual(await owner.harness.snapshot(LoomConversationDoc, first.id, context), { title: "Project", titleIsCustom: true, archived: true, hidden: false, createdAt: (await owner.harness.snapshot(LoomConversationDoc, first.id, context))!.createdAt });
 			await setConversationArchived(owner.harness, first.id, false, context);
 			await setConversationTitle(owner.harness, first.id, " ", context);
 			assert.equal((await listLoomConversations(owner.harness, { archived: false }, context)).length, 2);

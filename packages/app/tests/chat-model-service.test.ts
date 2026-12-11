@@ -316,7 +316,7 @@ test("Host guards atomic Provider publication against running/queued/compaction 
 	// Compaction hooks are busy even before a provider stream starts.
 	const compactEntered = Promise.withResolvers<void>(); const compactRelease = Promise.withResolvers<void>();
 	const compactHook = defineExtension({ name: "test.compact", hooks: [hook(CompactionTask, { beforeCompact: async () => {
-		compactEntered.resolve(); await compactRelease.promise; return { summary: "summary" };
+		compactEntered.resolve(); await compactRelease.promise; return { kind: "summary", summary: "summary" };
 	} })] });
 	host.requireRuntime().registry.install(compactHook); await conversation.configure({ extensions: { add: [compactHook] } }, context);
 	await conversation.commit(async (tx) => { for (let i = 0; i < 4; i++) await tx.appendEntry(conversation.id, { kind: "test.user", model: [{ role: "user", content: "old context ".repeat(5000), timestamp: i }] }); }, context);

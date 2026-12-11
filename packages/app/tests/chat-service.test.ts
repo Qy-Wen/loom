@@ -240,7 +240,7 @@ test("compaction and reopen preserve paginated chat history and forks before com
 			return rows;
 		}, context);
 		host.requireRuntime().registry.install(defineExtension({ name: "test.summary", hooks: [hook(CompactionTask, {
-			beforeCompact: async () => ({ summary: "Earlier questions summarized." }),
+			beforeCompact: async () => ({ kind: "summary", summary: "Earlier questions summarized." }),
 		})] }));
 		await conversation.configure({ extensions: { add: [{ name: "test.summary" }] } }, context);
 		const beforeUsage = (await host.getSession(session.id)).context!;
@@ -290,7 +290,7 @@ test("a turn is refused while context is compacting", { timeout: 10_000 }, async
 			beforeCompact: async () => {
 				entered.resolve();
 				await release.promise;
-				return { summary: "Held summary." };
+				return { kind: "summary", summary: "Held summary." };
 			},
 		})] }));
 		await conversation.configure({ extensions: { add: [{ name: "test.hold-compact" }] } }, context);

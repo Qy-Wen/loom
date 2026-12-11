@@ -1,6 +1,6 @@
 {
   "name": "@earendil-works/pi-codemode",
-  "version": "1.5.1",
+  "version": "1.9.1",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -9,6 +9,7 @@
     ".": { "loom-vendor-build": "./dist/index.js", "default": "./src/index.ts" },
     "./portable": { "loom-vendor-build": "./dist/portable.js", "default": "./src/portable.ts" },
     "./declarations": { "loom-vendor-build": "./dist/declarations.js", "default": "./src/declarations.ts" },
+    "./discovery": { "loom-vendor-build": "./dist/discovery.js", "default": "./src/discovery.ts" },
     "./source": { "loom-vendor-build": "./dist/source.js", "default": "./src/source.ts" },
     "./cloudflare": { "loom-vendor-build": "./dist/cloudflare.js", "default": "./src/cloudflare.ts" },
     "./worker": { "loom-vendor-build": "./dist/runtime/worker.js", "default": "./src/runtime/worker.ts" }

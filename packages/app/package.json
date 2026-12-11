@@ -20,7 +20,7 @@
     "@ag-ui/client": "1.0.1",
     "@ag-ui/core": "1.0.1",
     "@anthropic-ai/sandbox-runtime": "0.0.78",
-    "@earendil-works/pi-ai": "1.5.1",
+    "@earendil-works/pi-ai": "1.9.1",
     "@ladybugdb/wasm-core": "0.20.4",
     "@loom/agent": "workspace:*",
     "@loom/core": "workspace:*",

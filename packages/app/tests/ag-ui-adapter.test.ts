@@ -288,7 +288,7 @@ test("completed request reconnect after compaction returns full history without 
 		const conversation = await host.conversation(session.id);
 		const originalIds = (await host.getSession(session.id)).messages.map((message) => message.id);
 		await conversation.commit((tx) => tx.appendEntry(conversation.id, { kind: "loom.user", model: [{ role: "user", content: "tail ".repeat(30_000), timestamp: Date.now() }] }), context);
-		host.requireRuntime().registry.install(defineExtension({ name: "test.summary", hooks: [hook(CompactionTask, { beforeCompact: async () => ({ summary: "First exchange summarized." }) })] }));
+		host.requireRuntime().registry.install(defineExtension({ name: "test.summary", hooks: [hook(CompactionTask, { beforeCompact: async () => ({ kind: "summary", summary: "First exchange summarized." }) })] }));
 		await conversation.configure({ extensions: { add: [{ name: "test.summary" }] } }, context);
 		const task = await conversation.compact(undefined, context);
 		assert.equal((await host.requireRuntime().harness.waitForTask(task, context)).state.outcome.status, "completed");
