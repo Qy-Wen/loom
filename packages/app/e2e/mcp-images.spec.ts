@@ -46,8 +46,8 @@ for (const toolName of ["image", "embedded_image"]) test(`MCP ${toolName} reache
 		const composer = loomPage.getByRole("textbox");
 		await composer.fill(question);
 		await composer.press("Enter");
-		const image = loomPage.locator(".tool-call-images img").first();
-		const card = loomPage.locator(".agui-tool-card").filter({ has: image });
+		const card = loomPage.locator(".agui-tool-card").filter({ has: loomPage.locator(".agui-tool-name", { hasText: `fixture__${toolName}` }) });
+		const image = card.locator(".tool-call-images img").first();
 		const disclosure = card.locator("summary.agui-tool-header");
 		await expect(card).toHaveAttribute("data-state", "done");
 		await expect(card.locator("details")).not.toHaveAttribute("open", "");

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 
 export interface ToolCardProps {
 	name: string;
@@ -18,13 +18,17 @@ export interface ToolCardProps {
 	};
 }
 
-export function ToolCard({ name, status, state, startedAt, durationMs, defaultOpen = false, parameters, result, resultContent, actions, actionError, labels }: ToolCardProps) {
+export const ToolCard = memo(function ToolCard({ name, status, state, startedAt, durationMs, defaultOpen = false, parameters, result, resultContent, actions, actionError, labels }: ToolCardProps) {
 	const [userOpen, setUserOpen] = useState<boolean>();
 	const expanded = userOpen ?? defaultOpen;
-	const resultText = result != null && result !== "" ? formatToolValue(result) : undefined;
-	const feedback = { copied: labels?.copied ?? "Copied", failed: labels?.copyFailed ?? "Copy failed" };
+	const hasResult = result != null && result !== "";
+	const parametersText = useMemo(() => expanded && parameters !== undefined ? formatToolValue(parameters) : undefined, [expanded, parameters]);
+	const resultText = useMemo(() => expanded && hasResult ? formatToolValue(result) : undefined, [expanded, hasResult, result]);
+	const copiedLabel = labels?.copied ?? "Copied";
+	const failedLabel = labels?.copyFailed ?? "Copy failed";
+	const feedback = useMemo(() => ({ copied: copiedLabel, failed: failedLabel }), [copiedLabel, failedLabel]);
 	const showArguments = parameters !== undefined;
-	const showResult = resultText !== undefined || resultContent != null || Boolean(labels?.emptyResult);
+	const showResult = hasResult || resultContent != null || Boolean(labels?.emptyResult);
 	return <div className="agui-tool-card" data-state={state}>
 		<details open={expanded} onToggle={(event) => {
 			if (event.currentTarget.open !== expanded) setUserOpen(event.currentTarget.open);
@@ -37,9 +41,9 @@ export function ToolCard({ name, status, state, startedAt, durationMs, defaultOp
 					: startedAt !== undefined && <RunningToolTime key={startedAt} startedAt={startedAt} label={labels?.elapsed ?? "Elapsed"} />}
 				{status != null && <span className="agui-tool-status">{status}</span>}
 			</summary>
-			{(showArguments || showResult) && <div className="agui-tool-body">
+			{expanded && (showArguments || showResult) && <div className="agui-tool-body">
 				{showArguments && <ToolSection label={labels?.arguments ?? "Arguments"} copyLabel={labels?.copyArguments ?? "Copy tool arguments"}
-					text={formatToolValue(parameters)} textClass="agui-tool-arguments" feedback={feedback} />}
+					text={parametersText} textClass="agui-tool-arguments" feedback={feedback} />}
 				{showResult && <ToolSection label={labels?.result ?? "Result"}
 					copyLabel={labels?.copyResult ?? "Copy tool result"} text={resultText} textClass="agui-tool-result" feedback={feedback}>
 					{resultContent ?? (resultText === undefined && labels?.emptyResult && <p className="agui-tool-empty">{labels.emptyResult}</p>)}
@@ -51,7 +55,7 @@ export function ToolCard({ name, status, state, startedAt, durationMs, defaultOp
 			{actionError && <p className="agui-tool-error" role="alert">{actionError}</p>}
 		</div>}
 	</div>;
-}
+});
 
 function ToolTime({ durationMs, label, fractionDigits = 1 }: { durationMs: number; label: string; fractionDigits?: 0 | 1 }) {
 	const seconds = durationMs / 1000;

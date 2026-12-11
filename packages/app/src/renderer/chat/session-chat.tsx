@@ -133,9 +133,23 @@ export function SessionChat({
 		},
 	}), [busy, editingId, error, threadId, confirm, t.chat.forkTitle, t.chat.forkConfirm, t.chat.forkAction]);
 
+	const onModelChanged = useCallback(() => { void onHistoryChanged(); }, [onHistoryChanged]);
+	const sessionValue = useMemo(() => ({
+		threadId, stored, transcript: messages, branch: actions, runError: stream.error, pendingEdit, editSubmitted,
+		composerAttach, onComposerAttachApplied, requestDraft: setDraftRequest, draftRequest, draftApplied,
+		onOpenSettings, usage: context, model, onModelChanged,
+	}), [
+		threadId, stored, messages, actions, stream.error, pendingEdit, editSubmitted,
+		composerAttach, onComposerAttachApplied, draftRequest, draftApplied,
+		onOpenSettings, context, model, onModelChanged,
+	]);
+	const viewValue = useMemo(() => ({
+		messages: visible, connecting: stream.connecting, threadReady: !stream.connecting,
+	}), [visible, stream.connecting]);
+
 	return (
-		<ChatSessionContext.Provider value={{ threadId, stored, transcript: messages, branch: actions, runError: stream.error, pendingEdit, editSubmitted, composerAttach, onComposerAttachApplied, requestDraft: setDraftRequest, draftRequest, draftApplied, onOpenSettings, usage: context, model, onModelChanged: () => { void onHistoryChanged(); } }}>
-			<ChatViewContext.Provider value={{ messages: visible, connecting: stream.connecting, threadReady: !stream.connecting }}>
+		<ChatSessionContext.Provider value={sessionValue}>
+			<ChatViewContext.Provider value={viewValue}>
 				<div className="session-chat-shell">
 					<SessionTranscript key={threadId} messages={visible} isRunning={stream.isRunning || pendingMessage !== null} libraryRoot={libraryRoot} findRequest={findRequest} onCloseFind={onCloseFind} />
 					<FollowUpInput onSubmitMessage={stream.send} isRunning={stream.isRunning} onStop={stream.stop} />

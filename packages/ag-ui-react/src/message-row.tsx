@@ -1,6 +1,6 @@
-import { useState, type ReactNode } from "react";
+import { memo, useState, type ReactNode } from "react";
 
-export function MessageRow({ role, text, copyLabel, actions, children }: {
+export const MessageRow = memo(function MessageRow({ role, text, copyLabel, actions, children }: {
 	role: "user" | "assistant";
 	text: string;
 	copyLabel: string;
@@ -18,12 +18,16 @@ export function MessageRow({ role, text, copyLabel, actions, children }: {
 			{actions}
 		</div>
 	</article>;
-}
+});
 
-export function ReasoningRow({ label, children }: { label: string; children: ReactNode }) {
+export const ReasoningRow = memo(function ReasoningRow({ label, content, renderContent }: {
+	label: string;
+	content: string;
+	renderContent: (content: string) => ReactNode;
+}) {
 	const [open, setOpen] = useState(false);
 	return <div className="agui-chat-reasoning">
 		<button type="button" aria-expanded={open} onClick={() => setOpen((value) => !value)}>{label}<span aria-hidden="true">›</span></button>
-		{open && children}
+		{open && renderContent(content)}
 	</div>;
-}
+});

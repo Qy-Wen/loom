@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import type { Message } from "@ag-ui/core";
 import { ChatError } from "@loom/ag-ui-react";
 import { ChatView } from "@loom/ag-ui-react/chat-view";
@@ -35,18 +36,25 @@ export function SessionTranscript({ messages, isRunning, libraryRoot, findReques
 	const { allows } = useCommandAllows();
 	const { t } = useLocale();
 	const markdown = useAssistantAssetMarkdown();
-	const turnEnds = turnEndReplyIds(stored);
+	const turnEnds = useMemo(() => turnEndReplyIds(stored), [stored]);
 	const find = useSessionFind(messages, findRequest, onCloseFind);
-	const toolProgress = new Map<string, { startedAt?: number; output?: string }>();
-	if (isRunning) for (const message of messages) {
-		if (message.role !== "activity" || message.activityType !== "loom.tool_progress" || message.content.hidden === true) continue;
-		const { toolCallId, startedAt, text } = message.content;
-		if (typeof toolCallId !== "string") continue;
-		const progress: { startedAt?: number; output?: string } = {};
-		if (typeof startedAt === "number" && Number.isFinite(startedAt)) progress.startedAt = startedAt;
-		if (typeof text === "string" && text.length > 0) progress.output = text;
-		if (progress.startedAt !== undefined || progress.output !== undefined) toolProgress.set(toolCallId, progress);
-	}
+	const toolProgress = useMemo(() => {
+		const map = new Map<string, { startedAt?: number; output?: string }>();
+		if (isRunning) for (const message of messages) {
+			if (message.role !== "activity" || message.activityType !== "loom.tool_progress" || message.content.hidden === true) continue;
+			const { toolCallId, startedAt, text } = message.content;
+			if (typeof toolCallId !== "string") continue;
+			const progress: { startedAt?: number; output?: string } = {};
+			if (typeof startedAt === "number" && Number.isFinite(startedAt)) progress.startedAt = startedAt;
+			if (typeof text === "string" && text.length > 0) progress.output = text;
+			if (progress.startedAt !== undefined || progress.output !== undefined) map.set(toolCallId, progress);
+		}
+		return map;
+	}, [isRunning, messages]);
+	const labels = useMemo(() => ({
+		conversation: t.chat.conversation, working: t.chat.working, latest: t.chat.latest,
+		earlier: t.chat.earlier, later: t.chat.later, reasoning: t.chat.reasoning, copy: t.common.copy,
+	}), [t]);
 
 	return <ChatView
 		messages={messages}
@@ -57,7 +65,7 @@ export function SessionTranscript({ messages, isRunning, libraryRoot, findReques
 		reveal={find.reveal}
 		className="loom-chat-view thin-scroll"
 		emptyState={<ChatEmptyState />}
-		labels={{ conversation: t.chat.conversation, working: t.chat.working, latest: t.chat.latest, earlier: t.chat.earlier, later: t.chat.later, reasoning: t.chat.reasoning, copy: t.common.copy }}
+		labels={labels}
 		slots={{
 			markdown,
 			userMessage(message, text) {

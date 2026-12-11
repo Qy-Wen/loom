@@ -1,4 +1,4 @@
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { contentToText, type ActivityMessage, type AssistantMessage, type Message, type UserMessage } from "@ag-ui/client";
 import { TranscriptList, renderDefaultTool } from "./message-list.tsx";
 import { Markdown, type MarkdownProps } from "./markdown.tsx";
@@ -44,13 +44,13 @@ export interface ChatViewProps {
 	slots?: ChatViewSlots;
 }
 
-function MarkdownBody({ content, options }: { content: string; options?: ChatMarkdownOptions }) {
+const MarkdownBody = memo(function MarkdownBody({ content, options }: { content: string; options?: ChatMarkdownOptions }) {
 	const prepared = useMemo(() => options?.prepareContent?.(content) ?? { markdown: content }, [content, options]);
 	return <>
 		{prepared.markdown && <Markdown content={prepared.markdown} linkComponent={options?.linkComponent} />}
 		{prepared.trailing}
 	</>;
-}
+});
 
 /** Controlled transcript with message rows and scroll following. The host supplies the messages. */
 export function ChatView(props: ChatViewProps) {
@@ -152,6 +152,10 @@ function ChatThreadView({ messages, isRunning, historyPageSize, reveal, classNam
 	}, [reveal, scroller, restoreReadingPosition]);
 
 	const copyLabel = labels?.copy ?? "Copy";
+	const markdownOptions = slots?.markdown;
+	const renderReasoning = useCallback((content: string) => (
+		<MarkdownBody content={content.replaceAll("\u200b", "")} options={markdownOptions} />
+	), [markdownOptions]);
 	const last = messages.findLast((message) => message.role === "assistant" || message.role === "tool" || message.role === "user" || message.role === "reasoning");
 	const waiting = isRunning && (last?.role !== "assistant" || !last.content);
 
@@ -174,13 +178,11 @@ function ChatThreadView({ messages, isRunning, historyPageSize, reveal, classNam
 				if (parts?.replacement !== undefined) return parts.replacement;
 				if (!text.trim()) return null;
 				return <MessageRow role="assistant" text={text} copyLabel={copyLabel} actions={parts?.actions}>
-					{parts?.content ?? <MarkdownBody content={text} options={slots?.markdown} />}
+					{parts?.content ?? <MarkdownBody content={text} options={markdownOptions} />}
 				</MessageRow>;
 			}
 			case "reasoning":
-				return message.content ? <ReasoningRow label={labels?.reasoning ?? "Reasoning"}>
-					<MarkdownBody content={message.content.replaceAll("\u200b", "")} options={slots?.markdown} />
-				</ReasoningRow> : null;
+				return message.content ? <ReasoningRow label={labels?.reasoning ?? "Reasoning"} content={message.content} renderContent={renderReasoning} /> : null;
 			case "activity": return slots?.activity?.(message);
 			default: return null;
 		}

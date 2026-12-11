@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useMemo, useState } from "react";
 import type { ToolMessage } from "@ag-ui/core";
 import { ToolCard } from "@loom/ag-ui-react";
 import { commandAllowKey, toolCallNeedsApproval, toolPathArg, type CommandAllow, type ToolGateDecision } from "@loom/agent/tool-permission";
@@ -11,16 +11,7 @@ import { useToolGatePending } from "./tool-gate-pending.ts";
 
 const decidedCalls = new Set<string>();
 
-export function ToolCallCard({
-	name,
-	parameters,
-	result,
-	toolCallId,
-	startedAt,
-	liveOutput,
-	libraryRoot,
-	allows,
-}: {
+interface ToolCallCardProps {
 	name: string;
 	parameters?: unknown;
 	result?: ToolMessage;
@@ -29,7 +20,38 @@ export function ToolCallCard({
 	liveOutput?: string;
 	libraryRoot: string | null;
 	allows: readonly CommandAllow[];
-}) {
+}
+
+function sameToolResult(a: ToolMessage | undefined, b: ToolMessage | undefined): boolean {
+	if (a === b) return true;
+	if (!a || !b) return false;
+	return a.id === b.id
+		&& a.content === b.content
+		&& a.metadata?.["loom.toolError"] === b.metadata?.["loom.toolError"]
+		&& a.metadata?.["loom.toolDurationMs"] === b.metadata?.["loom.toolDurationMs"];
+}
+
+function areToolCallCardPropsEqual(prev: ToolCallCardProps, next: ToolCallCardProps): boolean {
+	return prev.name === next.name
+		&& prev.parameters === next.parameters
+		&& prev.toolCallId === next.toolCallId
+		&& prev.startedAt === next.startedAt
+		&& prev.liveOutput === next.liveOutput
+		&& prev.libraryRoot === next.libraryRoot
+		&& prev.allows === next.allows
+		&& sameToolResult(prev.result, next.result);
+}
+
+export const ToolCallCard = memo(function ToolCallCard({
+	name,
+	parameters,
+	result,
+	toolCallId,
+	startedAt,
+	liveOutput,
+	libraryRoot,
+	allows,
+}: ToolCallCardProps) {
 	const openAsset = useOpenAsset();
 	const { t } = useLocale();
 	const { level } = useAgentPermission();
@@ -43,10 +65,32 @@ export function ToolCallCard({
 	const waiting = Boolean(toolCallId) && !done && startedAt === undefined && !acted && !decidedCalls.has(toolCallId ?? "")
 		&& (gatePending || (toolCallNeedsApproval(level, name, libraryRoot, parameters, allows) && (!pathGated || toolPathArg(parameters) !== undefined)));
 	const remember = waiting ? commandAllowKey(name, parameters, libraryRoot) : undefined;
-	const refs = done && !failed ? assetRefsFromTool(name, result.content) : null;
-	const resultParts = toolResultParts(result?.content);
-	const images = resultParts?.filter((part) => part.type === "image") ?? [];
-	const displayResult = resultParts ? resultParts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n") : result?.content;
+	const resultContentText = result?.content;
+	const refs = useMemo(() => done && !failed && resultContentText !== undefined ? assetRefsFromTool(name, resultContentText) : null, [done, failed, name, resultContentText]);
+	const resultParts = useMemo(() => toolResultParts(resultContentText), [resultContentText]);
+	const images = useMemo(() => resultParts?.filter((part) => part.type === "image") ?? [], [resultParts]);
+	const displayResult = useMemo(() => (
+		resultParts ? resultParts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n") : resultContentText
+	), [resultParts, resultContentText]);
+	const labels = useMemo(() => ({
+		arguments: t.tool.arguments, result: t.tool.result, duration: t.tool.duration, elapsed: t.tool.elapsed,
+		copyArguments: t.tool.copyArguments, copyResult: t.tool.copyResult, copied: t.common.copied, copyFailed: t.common.copyFailed,
+		emptyResult: done ? (failed ? t.tool.emptyError : t.tool.emptyResult) : undefined,
+	}), [t, done, failed]);
+	const resultNode = useMemo(() => (images.length > 0 || refs !== null ? <>
+		{images.length > 0 && (
+			<div className="tool-call-images">
+				{images.map((part, index) => <img key={index} src={"url" in part ? part.url : `data:${part.mimeType};base64,${part.data}`} loading="lazy" decoding="async" alt={`${t.tool.image} ${index + 1}`} />)}
+			</div>
+		)}
+		{refs && (
+			<div className="tool-call-refs">
+				{refs.length === 0 ? <span className="tool-call-refs-empty">{t.tool.noAssets}</span> : refs.map((ref) => (
+					<AssetRefButton key={ref.assetId} asset={ref} onOpen={openAsset} />
+				))}
+			</div>
+		)}
+	</> : undefined), [images, refs, openAsset, t.tool.image, t.tool.noAssets]);
 	return <ToolCard
 		name={name}
 		state={failed ? "failed" : done ? "done" : waiting ? "waiting" : "running"}
@@ -56,23 +100,8 @@ export function ToolCallCard({
 		durationMs={typeof duration === "number" ? duration : undefined}
 		parameters={parameters}
 		result={done ? (!refs ? displayResult : undefined) : liveOutput}
-		labels={{ arguments: t.tool.arguments, result: t.tool.result, duration: t.tool.duration, elapsed: t.tool.elapsed,
-			copyArguments: t.tool.copyArguments, copyResult: t.tool.copyResult, copied: t.common.copied, copyFailed: t.common.copyFailed,
-			emptyResult: done ? (failed ? t.tool.emptyError : t.tool.emptyResult) : undefined }}
-		resultContent={images.length > 0 || refs !== null ? <>
-			{images.length > 0 && (
-				<div className="tool-call-images">
-					{images.map((part, index) => <img key={index} src={"url" in part ? part.url : `data:${part.mimeType};base64,${part.data}`} loading="lazy" decoding="async" alt={`${t.tool.image} ${index + 1}`} />)}
-				</div>
-			)}
-			{refs && (
-				<div className="tool-call-refs">
-					{refs.length === 0 ? <span className="tool-call-refs-empty">{t.tool.noAssets}</span> : refs.map((ref) => (
-						<AssetRefButton key={ref.assetId} asset={ref} onOpen={openAsset} />
-					))}
-				</div>
-			)}
-		</> : undefined}
+		labels={labels}
+		resultContent={resultNode}
 		actions={waiting && toolCallId ? (
 			<div className="tool-call-gate">
 				<button type="button" className="tool-call-approve" onClick={() => { void decide(toolCallId, "approve", setActed, setGateError); }}>{t.tool.approve}</button>
@@ -84,7 +113,7 @@ export function ToolCallCard({
 		) : undefined}
 		actionError={gateError}
 	/>;
-}
+}, areToolCallCardPropsEqual);
 
 async function decide(
 	toolCallId: string,

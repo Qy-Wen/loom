@@ -1,4 +1,4 @@
-import { isValidElement, type ComponentPropsWithoutRef, type ComponentType, type ReactNode } from "react";
+import { isValidElement, memo, useMemo, type ComponentPropsWithoutRef, type ComponentType, type ReactNode } from "react";
 import { Streamdown } from "streamdown";
 
 export type MarkdownLinkProps = ComponentPropsWithoutRef<"a">;
@@ -21,9 +21,10 @@ function MarkdownCodeBlock({ children }: ComponentPropsWithoutRef<"pre">) {
 }
 
 /** Render Markdown as it arrives. Applications can supply their own link component. */
-export function Markdown({ content, className, linkComponent }: MarkdownProps) {
+export const Markdown = memo(function Markdown({ content, className, linkComponent }: MarkdownProps) {
+	const components = useMemo(() => ({ pre: MarkdownCodeBlock, ...(linkComponent ? { a: linkComponent } : {}) }), [linkComponent]);
 	return <Streamdown
 		className={className ? `agui-markdown ${className}` : "agui-markdown"}
-		components={{ pre: MarkdownCodeBlock, ...(linkComponent ? { a: linkComponent } : {}) }}
+		components={components}
 	>{content}</Streamdown>;
-}
+});
