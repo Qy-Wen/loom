@@ -86,12 +86,14 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 	}, [draftRequest]);
 
 	useEffect(() => {
+		if (queued.length === 0) return;
 		if (!isRunning) {
 			setQueued([]);
 			return;
 		}
-		setQueued((items) => reconcileQueued(items, visible));
-	}, [isRunning, visible]);
+		const next = reconcileQueued(queued, visible);
+		if (next !== queued) setQueued(next);
+	}, [isRunning, visible, queued]);
 
 	useEffect(() => {
 		for (const message of transcript) {

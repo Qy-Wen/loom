@@ -8,7 +8,7 @@ export interface AgentSnapshot {
 	error: string | null;
 }
 
-function agentStore(agent: AbstractAgent) {
+export function agentStore(agent: AbstractAgent) {
 	let error: string | null = null;
 	let snapshot: AgentSnapshot;
 	function getSnapshot(): AgentSnapshot {
@@ -18,15 +18,30 @@ function agentStore(agent: AbstractAgent) {
 		return snapshot;
 	}
 	function subscribe(notify: () => void): () => void {
+		// Coalesce microtask bursts from AG-UI's async event pipeline into a single macrotask notification.
+		// Synchronous useSyncExternalStore notifications force SyncLane microtask commits on every event,
+		// preventing React's DefaultLane macrotask from flushing and risking Maximum update depth exceeded.
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const schedule = () => {
+			if (timer !== undefined) return;
+			timer = setTimeout(() => {
+				timer = undefined;
+				notify();
+			}, 0);
+		};
 		const subscription = agent.subscribe({
-			onMessagesChanged: notify,
-			onStateChanged: notify,
-			onRunInitialized() { error = null; notify(); },
-			onRunFinalized: notify,
-			onRunErrorEvent({ event }) { error = event.message; notify(); },
-			onRunFailed({ error: cause }) { if (cause.name !== "AbortError") error = cause.message; notify(); },
+			onMessagesChanged: schedule,
+			onStateChanged: schedule,
+			onRunInitialized() { error = null; schedule(); },
+			onRunFinalized: schedule,
+			onRunErrorEvent({ event }) { error = event.message; schedule(); },
+			onRunFailed({ error: cause }) { if (cause.name !== "AbortError") error = cause.message; schedule(); },
 		});
-		return () => subscription.unsubscribe();
+		return () => {
+			if (timer !== undefined) clearTimeout(timer);
+			timer = undefined;
+			subscription.unsubscribe();
+		};
 	}
 	async function run(parameters?: RunAgentParameters) {
 		if (agent.isRunning) throw new Error("The agent is already running");
