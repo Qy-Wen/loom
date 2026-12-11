@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [v0.2.4]
+
+- Reopen a library you used recently.
+- Add selected Markdown text or table cells to the chat.
+- Editing an earlier message can attach files and uses the same composer as a new message.
+- Switching document tabs keeps the reading or editing mode and your place in the file. The sidebar selection follows the open tab.
+- Expanding a folded heading keeps that heading in view.
+- HTML embeds fit the width of the note column and stay steady while you resize the window or drag a divider.
+- Sidebar shortcuts line up with the file tree, and the divider beside a side panel lines up with the panel.
+
 ## [v0.2.3]
 
 - Each library keeps its own standing instructions. They are saved in that library and apply only there.
