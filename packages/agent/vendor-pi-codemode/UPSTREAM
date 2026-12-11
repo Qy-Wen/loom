@@ -1,4 +1,4 @@
 repo: https://github.com/earendil-works/pi.git
 directory: packages/codemode
-ref: v1.5.1
-commit: dd30101cfc5b0609411dd80b6f93adbc14db14cf
+ref: v1.9.1
+commit: 85d8aa1104042064da11f68c1f77cbd931dbb769
