@@ -64,6 +64,8 @@ interface AssetPropertyRow {
 const VOLUME_ID_KEY = "volume_id";
 /** `library_meta` key holding the tokenizing the FTS tables were built with. */
 const FTS_FORMAT_KEY = "fts_format";
+/** `library_meta` key marking `assets_fts.rowid` aligned with `assets.rowid` for O(log N) updates. */
+const ASSETS_FTS_ROWID_KEY = "assets_fts_rowid";
 const requireSqlite = createRequire(import.meta.url);
 
 export class SqliteMetadataStore implements MetadataStore {
@@ -110,12 +112,12 @@ export class SqliteMetadataStore implements MetadataStore {
 			// relative_path is unique. Removing a stale owner first mirrors the
 			// in-memory store and lets an explicit rename preserve the asset UUID.
 			const occupant = database
-				.prepare("SELECT asset_id FROM assets WHERE relative_path = ? AND asset_id != ?")
-				.get(value.relativePath, value.assetId) as { asset_id: string } | undefined;
-			database
-				.prepare("DELETE FROM assets WHERE relative_path = ? AND asset_id != ?")
-				.run(value.relativePath, value.assetId);
-			if (occupant) this.deleteFts(database, occupant.asset_id);
+				.prepare("SELECT rowid, asset_id FROM assets WHERE relative_path = ? AND asset_id != ?")
+				.get(value.relativePath, value.assetId) as { rowid: number; asset_id: string } | undefined;
+			if (occupant) {
+				this.deleteFtsByRowid(database, occupant.rowid);
+				database.prepare("DELETE FROM assets WHERE rowid = ?").run(occupant.rowid);
+			}
 			database.prepare(`
 				INSERT INTO assets (
 					asset_id, relative_path, filename, type, size, created_at, modified_at, file_system_id
@@ -166,53 +168,128 @@ export class SqliteMetadataStore implements MetadataStore {
 
 	async replaceAssets(assets: Asset[], invalidatedAssetIds?: readonly string[]): Promise<void> {
 		const database = this.requireDatabase();
-		const replace = database.transaction((values: Asset[]) => {
-			const nextAssetIds = new Set(values.map((asset) => asset.assetId));
-			const existingAssetIds = database
-				.prepare("SELECT asset_id FROM assets")
-				.all() as Array<{ asset_id: string }>;
+		let needsFullFtsRebuild = false;
+		const ftsRefreshIds: string[] = [];
 
-			// Stage existing paths in the ignored .loom namespace so two assets can
-			// exchange paths without violating the unique relative_path constraint.
-			// Rows are updated in place, preserving foreign-keyed user properties.
-			database.prepare("UPDATE assets SET relative_path = '.loom/__reconcile__/' || asset_id").run();
-			const upsert = database.prepare(`
-				INSERT INTO assets (
-					asset_id, relative_path, filename, type, size, created_at, modified_at, file_system_id
-				) VALUES (
-					@assetId, @relativePath, @filename, @type, @size, @createdAt, @modifiedAt, @fileSystemId
-				)
-				ON CONFLICT(asset_id) DO UPDATE SET
-					relative_path = excluded.relative_path,
-					filename = excluded.filename,
-					type = excluded.type,
-					size = excluded.size,
-					created_at = excluded.created_at,
-					modified_at = excluded.modified_at,
-					file_system_id = excluded.file_system_id
-			`);
+		const replace = database.transaction((values: Asset[]) => {
+			const existingRows = database
+				.prepare("SELECT rowid, * FROM assets")
+				.all() as Array<AssetRow & { rowid: number }>;
+			const existingById = new Map(existingRows.map((row) => [row.asset_id, row]));
+			const nextAssetIds = new Set(values.map((asset) => asset.assetId));
+
+			const removed: Array<AssetRow & { rowid: number }> = [];
+			for (const row of existingRows) {
+				if (!nextAssetIds.has(row.asset_id)) removed.push(row);
+			}
+
+			const added: Asset[] = [];
+			const changed: Asset[] = [];
+			const pathChangedIds: string[] = [];
+			const ftsDirtyIds = new Set<string>();
 			for (const value of values) {
-				upsert.run({ ...value, fileSystemId: value.fileSystemId ?? null });
-			}
-			const remove = database.prepare("DELETE FROM assets WHERE asset_id = ?");
-			for (const { asset_id: assetId } of existingAssetIds) {
-				if (!nextAssetIds.has(assetId)) remove.run(assetId);
-			}
-			if (invalidatedAssetIds?.length) {
-				for (const table of ["asset_metadata", "text_embed_jobs", "text_chunks"]) {
-					const clear = database.prepare(`DELETE FROM ${table} WHERE asset_id = ?`);
-					for (const assetId of invalidatedAssetIds) clear.run(assetId);
+				const prior = existingById.get(value.assetId);
+				if (!prior) {
+					added.push(value);
+					ftsDirtyIds.add(value.assetId);
+					continue;
+				}
+				const fsId = value.fileSystemId ?? null;
+				if (
+					prior.relative_path === value.relativePath
+					&& prior.filename === value.filename
+					&& prior.type === value.type
+					&& prior.size === value.size
+					&& prior.created_at === value.createdAt
+					&& prior.modified_at === value.modifiedAt
+					&& prior.file_system_id === fsId
+				) {
+					continue;
+				}
+				changed.push(value);
+				if (prior.relative_path !== value.relativePath) {
+					pathChangedIds.push(value.assetId);
+					ftsDirtyIds.add(value.assetId);
+				} else if (prior.filename !== value.filename) {
+					ftsDirtyIds.add(value.assetId);
 				}
 			}
-			deleteUnusedTags(database);
+
+			const validInvalidated = invalidatedAssetIds?.length
+				? invalidatedAssetIds.filter((id) => nextAssetIds.has(id))
+				: [];
+			for (const id of validInvalidated) ftsDirtyIds.add(id);
+
+			if (added.length === 0 && changed.length === 0 && removed.length === 0 && validInvalidated.length === 0) {
+				return;
+			}
+
+			// Delete removed assets first so their relative_path slots are freed before upserts.
+			if (removed.length > 0) {
+				const removeFts = database.prepare("DELETE FROM assets_fts WHERE rowid = ?");
+				const remove = database.prepare("DELETE FROM assets WHERE rowid = ?");
+				for (const row of removed) {
+					removeFts.run(row.rowid);
+					remove.run(row.rowid);
+				}
+			}
+
+			// Stage only path-changed rows in the ignored .loom namespace so two assets can
+			// exchange paths without violating the unique relative_path constraint.
+			if (pathChangedIds.length > 0) {
+				const stage = database.prepare("UPDATE assets SET relative_path = '.loom/__reconcile__/' || asset_id WHERE asset_id = ?");
+				for (const assetId of pathChangedIds) stage.run(assetId);
+			}
+
+			if (added.length > 0 || changed.length > 0) {
+				const upsert = database.prepare(`
+					INSERT INTO assets (
+						asset_id, relative_path, filename, type, size, created_at, modified_at, file_system_id
+					) VALUES (
+						@assetId, @relativePath, @filename, @type, @size, @createdAt, @modifiedAt, @fileSystemId
+					)
+					ON CONFLICT(asset_id) DO UPDATE SET
+						relative_path = excluded.relative_path,
+						filename = excluded.filename,
+						type = excluded.type,
+						size = excluded.size,
+						created_at = excluded.created_at,
+						modified_at = excluded.modified_at,
+						file_system_id = excluded.file_system_id
+				`);
+				for (const value of added) upsert.run({ ...value, fileSystemId: value.fileSystemId ?? null });
+				for (const value of changed) upsert.run({ ...value, fileSystemId: value.fileSystemId ?? null });
+			}
+
+			if (validInvalidated.length > 0) {
+				for (const table of ["asset_metadata", "text_embed_jobs", "text_chunks"]) {
+					const clear = database.prepare(`DELETE FROM ${table} WHERE asset_id = ?`);
+					for (const assetId of validInvalidated) clear.run(assetId);
+				}
+			}
+			if (removed.length > 0) deleteUnusedTags(database);
+
+			if (ftsDirtyIds.size > 500) {
+				needsFullFtsRebuild = true;
+			} else {
+				for (const assetId of ftsDirtyIds) ftsRefreshIds.push(assetId);
+			}
 		});
+
 		replace(assets);
-		this.rebuildFts();
+		if (needsFullFtsRebuild) {
+			this.rebuildFts();
+		} else if (ftsRefreshIds.length > 0) {
+			database.transaction(() => {
+				for (const assetId of ftsRefreshIds) this.refreshFts(database, assetId);
+			})();
+		}
 	}
 
 	async removeAsset(assetId: string): Promise<void> {
 		const database = this.requireDatabase();
-		this.deleteFts(database, assetId);
+		const row = database.prepare("SELECT rowid FROM assets WHERE asset_id = ?").get(assetId) as { rowid: number } | undefined;
+		if (row) this.deleteFtsByRowid(database, row.rowid);
 		database.prepare("DELETE FROM assets WHERE asset_id = ?").run(assetId);
 		deleteUnusedTags(database);
 	}
@@ -749,17 +826,21 @@ export class SqliteMetadataStore implements MetadataStore {
 	private rebuildFtsIfStale(): void {
 		const database = this.requireDatabase();
 		const count = (sql: string) => (database.prepare(sql).get() as { count: number }).count;
-		const stored = (database.prepare("SELECT value FROM library_meta WHERE key = ?").get(FTS_FORMAT_KEY) as { value: string } | undefined)?.value;
+		const meta = (key: string) => (database.prepare("SELECT value FROM library_meta WHERE key = ?").get(key) as { value: string } | undefined)?.value;
+		const setMeta = (key: string, value: string) => database
+			.prepare("INSERT INTO library_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+			.run(key, value);
+		const stored = meta(FTS_FORMAT_KEY);
 		const outdated = stored !== ftsFormat();
-		if (outdated || count("SELECT COUNT(*) AS count FROM assets") !== count("SELECT COUNT(*) AS count FROM assets_fts")) {
+		const rowidAligned = meta(ASSETS_FTS_ROWID_KEY) === "1";
+		if (outdated || !rowidAligned || count("SELECT COUNT(*) AS count FROM assets") !== count("SELECT COUNT(*) AS count FROM assets_fts")) {
 			this.rebuildFts();
+			setMeta(ASSETS_FTS_ROWID_KEY, "1");
 		}
 		const children = count("SELECT COUNT(*) AS count FROM text_chunks WHERE role = 'child' AND trim(text) != ''");
 		if (outdated || children !== count("SELECT COUNT(*) AS count FROM chunks_fts")) this.rebuildChunksFts();
 		if (outdated) {
-			database
-				.prepare("INSERT INTO library_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
-				.run(FTS_FORMAT_KEY, ftsFormat());
+			setMeta(FTS_FORMAT_KEY, ftsFormat());
 		}
 	}
 
@@ -767,8 +848,52 @@ export class SqliteMetadataStore implements MetadataStore {
 		const database = this.requireDatabase();
 		database.transaction(() => {
 			database.exec("DELETE FROM assets_fts");
-			const ids = database.prepare("SELECT asset_id FROM assets").all() as Array<{ asset_id: string }>;
-			for (const { asset_id: assetId } of ids) this.refreshFts(database, assetId);
+			const assets = database
+				.prepare("SELECT rowid, * FROM assets")
+				.all() as Array<AssetRow & { rowid: number }>;
+			if (assets.length === 0) return;
+
+			const propsByAsset = new Map<string, Array<AssetPropertyValue["value"]>>();
+			for (const row of database.prepare(`
+				SELECT ap.*, p.type
+				FROM asset_properties ap
+				JOIN properties p ON p.property_id = ap.property_id
+			`).all() as AssetPropertyRow[]) {
+				const value = toAssetProperty(row).value;
+				const list = propsByAsset.get(row.asset_id);
+				if (list) list.push(value);
+				else propsByAsset.set(row.asset_id, [value]);
+			}
+
+			const enrichmentByAsset = new Map<string, AssetEnrichment>();
+			for (const row of database.prepare("SELECT * FROM asset_metadata").all() as AssetMetadataRow[]) {
+				enrichmentByAsset.set(row.asset_id, toEnrichment(row));
+			}
+
+			const writeupByAsset = new Map<string, string>();
+			for (const table of ["audio_writeup", "video_vlm", "image_vlm"] as const) {
+				for (const row of database
+					.prepare(`SELECT asset_id, status, description_json FROM ${table} WHERE status = 'ready'`)
+					.all() as Array<{ asset_id: string; status: "ready"; description_json: string | null }>) {
+					const markdown = readyMarkdown(row);
+					if (markdown) writeupByAsset.set(row.asset_id, markdown);
+				}
+			}
+
+			const insert = database.prepare("INSERT INTO assets_fts (rowid, asset_id, body) VALUES (?, ?, ?)");
+			for (const asset of assets) {
+				insert.run(
+					asset.rowid,
+					asset.asset_id,
+					segmentForIndex(searchDocument(
+						asset.filename,
+						asset.relative_path,
+						propsByAsset.get(asset.asset_id) ?? [],
+						enrichmentByAsset.get(asset.asset_id),
+						writeupByAsset.get(asset.asset_id),
+					)),
+				);
+			}
 		})();
 	}
 
@@ -786,9 +911,14 @@ export class SqliteMetadataStore implements MetadataStore {
 	}
 
 	private refreshFts(database: Database.Database, assetId: string): void {
-		const asset = database.prepare("SELECT * FROM assets WHERE asset_id = ?").get(assetId) as AssetRow | undefined;
-		this.deleteFts(database, assetId);
-		if (!asset) return;
+		const asset = database
+			.prepare("SELECT rowid, * FROM assets WHERE asset_id = ?")
+			.get(assetId) as (AssetRow & { rowid: number }) | undefined;
+		if (!asset) {
+			database.prepare("DELETE FROM assets_fts WHERE asset_id = ?").run(assetId);
+			return;
+		}
+		this.deleteFtsByRowid(database, asset.rowid);
 		const values = (database.prepare(`
 			SELECT ap.*, p.type
 			FROM asset_properties ap
@@ -807,7 +937,8 @@ export class SqliteMetadataStore implements MetadataStore {
 		const audioRow = database
 			.prepare("SELECT status, description_json FROM audio_writeup WHERE asset_id = ?")
 			.get(assetId) as { status: AudioWriteupJobStatus; description_json: string | null } | undefined;
-		database.prepare("INSERT INTO assets_fts (asset_id, body) VALUES (?, ?)").run(
+		database.prepare("INSERT INTO assets_fts (rowid, asset_id, body) VALUES (?, ?, ?)").run(
+			asset.rowid,
 			assetId,
 			segmentForIndex(searchDocument(
 				asset.filename,
@@ -819,8 +950,8 @@ export class SqliteMetadataStore implements MetadataStore {
 		);
 	}
 
-	private deleteFts(database: Database.Database, assetId: string): void {
-		database.prepare("DELETE FROM assets_fts WHERE asset_id = ?").run(assetId);
+	private deleteFtsByRowid(database: Database.Database, rowid: number): void {
+		database.prepare("DELETE FROM assets_fts WHERE rowid = ?").run(rowid);
 	}
 
 	private requireDatabase(): Database.Database {

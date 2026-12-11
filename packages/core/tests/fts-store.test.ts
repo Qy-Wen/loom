@@ -325,4 +325,59 @@ describe("sqlite full-text rebuild", () => {
 			db.close();
 		}
 	});
+
+	it("updates assets_fts incrementally across replaceAssets renames, swaps, invalidations, and removals", async () => {
+		const root = await mkdtemp(join(tmpdir(), "loom-fts-"));
+		roots.push(root);
+		const store = await openAt(root);
+		try {
+			await store.replaceAssets([
+				asset("a", "alpha.md"),
+				asset("b", "beta.md"),
+				asset("c", "gamma.md"),
+			]);
+			await store.upsertAssetEnrichment({
+				assetId: "a",
+				version: 1,
+				sourceModifiedAt: 2,
+				status: "ready",
+				data: { kind: "text", text: "stale_preview_token", truncated: false, charCount: 19 },
+			});
+			assert.deepEqual(await store.searchAssetIds("stale_preview_token"), ["a"]);
+
+			// Swap paths of a & b, drop c, add d, and invalidate a's enrichment.
+			await store.replaceAssets(
+				[
+					asset("a", "beta.md"),
+					asset("b", "alpha.md"),
+					asset("d", "delta.md"),
+				],
+				["a"],
+			);
+			assert.deepEqual(await store.searchAssetIds("stale_preview_token"), []);
+			assert.deepEqual(await store.searchAssetIds("gamma"), []);
+			assert.deepEqual(await store.searchAssetIds("delta"), ["d"]);
+			assert.deepEqual(await store.searchAssetIds("beta"), ["a"]);
+			assert.deepEqual(await store.searchAssetIds("alpha"), ["b"]);
+
+			// Reopening aligns legacy mismatched rowids without losing FTS matches.
+			await store.close();
+			const db = raw(root);
+			db.exec("DELETE FROM library_meta WHERE key = 'assets_fts_rowid'");
+			db.exec("DELETE FROM assets_fts");
+			db.prepare("INSERT INTO assets_fts (rowid, asset_id, body) VALUES (9999, 'a', 'beta'), (9998, 'b', 'alpha'), (9997, 'd', 'delta')").run();
+			db.close();
+
+			const reopened = await openAt(root);
+			try {
+				assert.deepEqual(await reopened.searchAssetIds("delta"), ["d"]);
+				await reopened.removeAsset("d");
+				assert.deepEqual(await reopened.searchAssetIds("delta"), []);
+			} finally {
+				await reopened.close();
+			}
+		} finally {
+			await store.close();
+		}
+	});
 });
