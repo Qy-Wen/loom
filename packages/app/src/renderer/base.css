@@ -26,7 +26,8 @@ body {
 .app {
 	--mac-window-controls-inset: 86px;
 	--mac-window-actions-gap: var(--lm-space-2);
-	--mac-window-actions-width: calc(4 * var(--lm-size-md) + 3 * var(--mac-window-actions-gap));
+	--library-open-actions-width: var(--lm-size-xl);
+	--mac-window-actions-width: calc(3 * var(--lm-size-md) + var(--library-open-actions-width) + 3 * var(--mac-window-actions-gap));
 	display: flex;
 	flex-direction: column;
 	height: 100%;
@@ -75,9 +76,27 @@ body {
 	-webkit-app-region: no-drag;
 }
 
+.mac-window-actions > :is(button, .library-open-actions) {
+	block-size: var(--lm-size-md);
+}
+
 .mac-window-actions > button {
 	inline-size: var(--lm-size-md);
-	block-size: var(--lm-size-md);
+}
+
+.library-open-actions {
+	display: grid;
+	grid-template-columns: minmax(0, 1fr) 12px;
+	inline-size: var(--library-open-actions-width);
+	block-size: var(--lm-size-lg);
+	overflow: clip;
+	border-radius: var(--lm-radius-sm);
+}
+
+.library-open-actions > button {
+	inline-size: 100%;
+	block-size: 100%;
+	border-radius: 0;
 }
 
 .window-bar.overlay:not(.fullscreen, .windows) {
@@ -149,13 +168,14 @@ body {
 	flex-basis: 0;
 }
 
-:is(.window-bar, .mac-window-actions) > button {
+:is(.window-bar, .mac-window-actions) > :is(button, .library-open-actions),
+.library-open-actions > button {
 	position: relative;
 	flex-shrink: 0;
 	-webkit-app-region: no-drag;
 }
 
-:is(.window-bar, .mac-window-actions) > button:disabled {
+:is(.window-bar, .mac-window-actions, .library-open-actions) > button:disabled {
 	opacity: 0.45;
 	cursor: default;
 }

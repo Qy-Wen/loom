@@ -2,7 +2,7 @@ import { createReadStream } from "node:fs";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { realpath, rm, stat } from "node:fs/promises";
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { Readable } from "node:stream";
 import { ensureWindowsSandboxInstalled, setProcessSandboxEnabled, setProcessSandboxFailureHandler } from "@loom/core/sandbox";
@@ -224,9 +224,13 @@ function libraryCreateMenuItems(t: Messages, filesEnabled = true): ContextMenuIt
 function popupContextMenu<T>(
 	event: IpcMainInvokeEvent,
 	items: ContextMenuItem<T>[],
-	position?: { x: number; y: number },
+	anchor?: { x: number; y: number },
 ): Promise<T | null> {
 	const owner = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+	const zoom = anchor ? event.sender.getZoomFactor() : 1;
+	const position = anchor && Number.isFinite(anchor.x) && Number.isFinite(anchor.y)
+		? { x: Math.round(anchor.x * zoom), y: Math.round(anchor.y * zoom) }
+		: undefined;
 	return new Promise((resolveAction) => {
 		let chosen: T | null = null;
 		const toTemplate = (item: ContextMenuItem<T>): MenuItemConstructorOptions => {
@@ -704,6 +708,33 @@ function registerIpc(): void {
 		return applyOpenedLibrary(result.filePaths[0]);
 	});
 
+	ipcMain.handle(IPC.openRecentLibrary, async (event, anchor: { x: number; y: number }): Promise<LibrarySnapshot | null> => {
+		const { t } = await uiCopy();
+		const recentRoots = await lastLibrary?.listRecent() ?? [];
+		const available = await Promise.all(recentRoots.map(lastLibraryStillOpenable));
+		let currentRoot: string | null = null;
+		try {
+			currentRoot = localCore.getLibraryRoot();
+		} catch {
+			// The menu is also available before a library is open.
+		}
+		const items = recentRoots.filter((_, index) => available[index]).map((path) => {
+			const name = basename(path);
+			const label = name ? `${name} — ${dirname(path)}` : path;
+			return {
+				label: process.platform === "win32" ? label.replaceAll("&", "&&") : label,
+				checked: path === currentRoot,
+				click: () => path,
+			};
+		});
+		const path = await popupContextMenu<string | null>(event, items.length
+			? items
+			: [{ label: t.app.noRecentLibraries, enabled: false, click: () => null }], anchor);
+		if (!path || path === currentRoot) return null;
+		if (!(await lastLibraryStillOpenable(path))) throw new Error(t.app.recentLibraryUnavailable);
+		return applyOpenedLibrary(path);
+	});
+
 	ipcMain.handle(
 		IPC.showAssetContextMenu,
 		async (event, assetId: string, single: boolean, tabs: boolean): Promise<AssetContextAction | null> => {
@@ -798,10 +829,6 @@ function registerIpc(): void {
 	});
 	ipcMain.handle(IPC.showMarkdownOptionsMenu, async (event, anchor: { x: number; y: number }, current: MarkdownDefaultFoldLevel) => {
 		const { t } = await uiCopy();
-		const zoom = event.sender.getZoomFactor();
-		const position = Number.isFinite(anchor?.x) && Number.isFinite(anchor?.y)
-			? { x: Math.round(anchor.x * zoom), y: Math.round(anchor.y * zoom) }
-			: undefined;
 		return popupContextMenu<MarkdownDefaultFoldLevel>(event, [{
 			label: t.preview.defaultFold,
 			submenu: MARKDOWN_DEFAULT_FOLD_LEVELS.map((level) => ({
@@ -809,7 +836,7 @@ function registerIpc(): void {
 				checked: level === current,
 				click: () => level === current ? 0 : level,
 			})),
-		}], position);
+		}], anchor);
 	});
 	ipcMain.handle(IPC.showMarkdownDropMenu, async (event, nativeFilenames?: readonly string[]) => {
 		if (nativeFilenames && !nativeFilenames.some((name) => markdownEmbedLayout(assetTypeFromPath(name), name))) return "link";

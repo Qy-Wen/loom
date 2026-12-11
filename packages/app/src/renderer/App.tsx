@@ -1491,12 +1491,12 @@ export function App(): React.JSX.Element {
 		}
 	}
 
-	async function openLibrary(): Promise<void> {
+	async function openLibrary(open = window.loom.openLibrary): Promise<void> {
 		setOpening(true);
 		setError(null);
 		try {
 			await flushPendingSaves();
-			const snapshot = await window.loom.openLibrary();
+			const snapshot = await open();
 			if (snapshot) {
 				const propertySnapshot = await window.loom.getPropertySnapshot();
 				setLibrary(snapshot);
@@ -1634,7 +1634,11 @@ export function App(): React.JSX.Element {
 
 	const windowActions = (
 		<>
-			<LibraryOpenButton opening={opening} onOpen={() => void openLibrary()} />
+			<LibraryOpenButton
+				opening={opening}
+				onOpen={() => void openLibrary()}
+				onOpenRecent={(anchor) => openLibrary(() => window.loom.openRecentLibrary(anchor))}
+			/>
 			<SidebarToggle collapsed={libraryCollapsed} onToggle={toggleLibraryCollapsed} />
 			<FileHistoryButtons mac={mac} canBack={navigation.canBack} canForward={navigation.canForward} move={moveHistory} />
 		</>

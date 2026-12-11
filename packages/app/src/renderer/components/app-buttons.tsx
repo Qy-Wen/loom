@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useLocale } from "../locale.tsx";
 
 export function FileHistoryButtons({ mac, canBack, canForward, move }: {
@@ -59,15 +60,46 @@ export function TracesButton({ onOpen }: { onOpen: () => void }): React.JSX.Elem
 	);
 }
 
-export function LibraryOpenButton({ opening, onOpen }: { opening: boolean; onOpen: () => void }): React.JSX.Element {
+export function LibraryOpenButton({ opening, onOpen, onOpenRecent }: {
+	opening: boolean;
+	onOpen: () => void;
+	onOpenRecent: (anchor: { x: number; y: number }) => Promise<void>;
+}): React.JSX.Element {
 	const { t } = useLocale();
+	const [recentOpen, setRecentOpen] = useState(false);
+
+	async function showRecent(button: HTMLButtonElement): Promise<void> {
+		if (opening || recentOpen) return;
+		const { left, bottom } = button.getBoundingClientRect();
+		setRecentOpen(true);
+		try {
+			await onOpenRecent({ x: left, y: bottom });
+		} finally {
+			setRecentOpen(false);
+		}
+	}
+
 	return (
-		<button className="library-collapse" type="button" aria-label={t.common.open} data-tooltip={t.common.open} onClick={onOpen} disabled={opening}>
-			<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-				<path fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" d="M1.8 6.2 3.2 3.6h3.4l1.1 1.3h5.5v1.3" />
-				<path fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" d="M1.8 6.4h12.4l-1.3 6.1H3.1L1.8 6.4z" />
-			</svg>
-		</button>
+		<div className="library-open-actions" role="group" aria-label={t.library.library}>
+			<button className="library-collapse" type="button" aria-label={t.common.open} data-tooltip={t.common.open} onClick={onOpen} disabled={opening}>
+				<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+					<path fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" d="M1.8 6.2 3.2 3.6h3.4l1.1 1.3h5.5v1.3" />
+					<path fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" d="M1.8 6.4h12.4l-1.3 6.1H3.1L1.8 6.4z" />
+				</svg>
+			</button>
+			<button className="library-collapse library-recent-toggle" type="button" aria-label={t.app.recentLibraries}
+				data-tooltip={t.app.recentLibraries} aria-haspopup="menu" aria-expanded={recentOpen}
+				disabled={opening && !recentOpen} onClick={(event) => void showRecent(event.currentTarget)}
+				onKeyDown={(event) => {
+					if (event.key !== "ArrowDown") return;
+					event.preventDefault();
+					void showRecent(event.currentTarget);
+				}}>
+				<svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+					<path d="M2.5 4.5h7L6 8Z" fill="currentColor" />
+				</svg>
+			</button>
+		</div>
 	);
 }
 

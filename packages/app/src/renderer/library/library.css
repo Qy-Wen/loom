@@ -49,7 +49,8 @@
 	cursor: pointer;
 }
 
-.library-collapse:hover {
+.library-collapse:hover,
+.library-recent-toggle[aria-expanded="true"] {
 	background: var(--lm-surface-hover);
 }
 
@@ -57,9 +58,14 @@
 	fill: color-mix(in srgb, currentColor 32%, transparent);
 }
 
-.sidebar-toggle:focus-visible {
+.sidebar-toggle:focus-visible,
+.library-open-actions > button:focus-visible {
 	outline: 2px solid var(--lm-focus-ring);
 	outline-offset: 1px;
+}
+
+.library-open-actions > button:focus-visible {
+	outline-offset: -2px;
 }
 
 .library-sidebar-actions {

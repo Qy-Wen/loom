@@ -20,6 +20,7 @@ const api: LoomApi = {
 	},
 	getAgentEndpoint: () => ipcRenderer.invoke(IPC.getAgentEndpoint),
 	openLibrary: () => ipcRenderer.invoke(IPC.openLibrary),
+	openRecentLibrary: (anchor) => ipcRenderer.invoke(IPC.openRecentLibrary, anchor),
 	getLibrarySnapshot: () => ipcRenderer.invoke(IPC.getLibrarySnapshot),
 	setFavorite: (assetId, favorite) => ipcRenderer.invoke(IPC.setFavorite, assetId, favorite),
 	addAssetTag: (assetId, name) => ipcRenderer.invoke(IPC.addAssetTag, assetId, name),

@@ -165,6 +165,7 @@ export const IPC = {
 	cloudBackupChanged: "loom:cloudBackupChanged",
 	getAgentEndpoint: "loom:getAgentEndpoint",
 	openLibrary: "loom:openLibrary",
+	openRecentLibrary: "loom:openRecentLibrary",
 	getLibrarySnapshot: "loom:getLibrarySnapshot",
 	setFavorite: "loom:setFavorite",
 	addAssetTag: "loom:addAssetTag",
@@ -325,6 +326,7 @@ export interface LoomApi {
 	onCloudBackupChanged: (listener: (view: CloudBackupView) => void) => () => void;
 	getAgentEndpoint: () => Promise<AgentEndpoint>;
 	openLibrary: () => Promise<LibrarySnapshot | null>;
+	openRecentLibrary: (anchor: { x: number; y: number }) => Promise<LibrarySnapshot | null>;
 	getLibrarySnapshot: () => Promise<LibrarySnapshot>;
 	setFavorite: (assetId: string, favorite: boolean) => Promise<void>;
 	addAssetTag: (assetId: string, name: string) => Promise<void>;
