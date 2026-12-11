@@ -1,6 +1,6 @@
 const { ipcRenderer } = require("electron");
 
-// This sandboxed preload sends geometry only. The document has no access to Electron.
+// The sandboxed preload exchanges only geometry and scroll offsets with the embedder.
 window.addEventListener("DOMContentLoaded", () => {
 	const root = document.documentElement;
 	const body = document.body;
@@ -10,6 +10,37 @@ window.addEventListener("DOMContentLoaded", () => {
 	let viewportWidth = window.innerWidth;
 	let viewportHeight = window.innerHeight;
 	let resizingPasses = 0;
+	let scrollWindowStyle;
+	let mirroredScroll = 0;
+	let canScrollInWindow;
+
+	ipcRenderer.on("html-preview-scroll-window", (_event, offset) => {
+		if (offset === null) {
+			scrollWindowStyle?.remove();
+			scrollWindowStyle = undefined;
+			window.scrollTo({ top: 0, behavior: "instant" });
+			previousWidth = 0;
+			schedule();
+			return;
+		}
+		if (!Number.isFinite(offset)) return;
+		if (!scrollWindowStyle) {
+			scrollWindowStyle = document.createElement("style");
+			// Keep wheel scrolling on the outer document. Programmatic scroll and focus still work.
+			scrollWindowStyle.textContent = ":root { overflow-y: hidden !important; overscroll-behavior-y: auto !important; }";
+			root.append(scrollWindowStyle);
+			previousWidth = 0;
+			schedule();
+		}
+		window.scrollTo({ top: offset, behavior: "instant" });
+		mirroredScroll = window.scrollY;
+	});
+	window.addEventListener("scroll", () => {
+		if (scrollWindowStyle && window.scrollY !== mirroredScroll) {
+			mirroredScroll = window.scrollY;
+			ipcRenderer.sendToHost("html-preview-scroll-offset", mirroredScroll);
+		}
+	}, { passive: true });
 
 	function measure() {
 		frame = 0;
@@ -24,19 +55,38 @@ window.addEventListener("DOMContentLoaded", () => {
 		viewportWidth = window.innerWidth;
 		viewportHeight = window.innerHeight;
 		const overflowing = width > scroller.clientWidth || height > scroller.clientHeight;
-		resizingPasses = resized && overflowing ? resizingPasses + 1 : 0;
+		resizingPasses = !scrollWindowStyle && resized && overflowing ? resizingPasses + 1 : 0;
 		if (!resized && width === previousWidth && height === previousHeight) return;
 		previousWidth = width;
 		previousHeight = height;
 		// Layout tied to viewport units can keep expanding each time the guest grows.
 		const unstable = resizingPasses >= 4;
-		ipcRenderer.sendToHost("html-preview-size", { width, height, viewportWidth, viewportHeight, unstable });
+		canScrollInWindow ??= allowsShorterViewport();
+		ipcRenderer.sendToHost("html-preview-size", {
+			width, height, viewportWidth, viewportHeight, unstable,
+			canScrollInWindow, scrollWindow: scrollWindowStyle !== undefined,
+		});
 		if (unstable) {
 			resize.disconnect();
 			mutations.disconnect();
 			window.removeEventListener("resize", schedule);
 			window.removeEventListener("load", schedule, true);
 		}
+	}
+
+	function allowsShorterViewport() {
+		// A shorter viewport changes the meaning of height-dependent layout and fixed or sticky elements.
+		const heightDependent = /(?:\d|\.)(?:[sdl]?(?:vh|vb|vmin|vmax))\b|@media[^{}]*(?:height|orientation|aspect-ratio)|@container[^{}]*(?:height|block-size|aspect-ratio)/i;
+		for (const element of root.querySelectorAll("*")) {
+			const position = getComputedStyle(element).position;
+			if (position === "fixed" || position === "sticky" || heightDependent.test(element.getAttribute("style") ?? "")) return false;
+		}
+		for (const sheet of [...document.styleSheets, ...document.adoptedStyleSheets]) {
+			try {
+				if (Array.from(sheet.cssRules).some((rule) => heightDependent.test(rule.cssText))) return false;
+			} catch { return false; }
+		}
+		return true;
 	}
 
 	function schedule() {

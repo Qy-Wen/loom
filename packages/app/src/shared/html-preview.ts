@@ -11,4 +11,6 @@ export interface HtmlPreviewMeasurement extends HtmlPreviewSize {
 	viewportWidth: number;
 	viewportHeight: number;
 	unstable: boolean;
+	canScrollInWindow: boolean;
+	scrollWindow: boolean;
 }

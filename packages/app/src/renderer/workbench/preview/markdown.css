@@ -763,13 +763,40 @@
 	overflow: hidden;
 }
 
-.markdown-embed-html > webview {
+.markdown-html-viewport {
+	position: absolute;
+	inset: 0;
+	container-type: size;
+	--html-preview-scale: min(
+		calc(100cqi / var(--html-preview-width, max(1px, 100cqi))),
+		calc(100cqb / var(--html-preview-height, max(1px, 100cqb)))
+	);
+}
+
+.markdown-html-window {
+	display: block;
+	position: relative;
+	block-size: 100%;
+}
+
+.markdown-embed-html.markdown-html-windowed {
+	overflow: clip;
+}
+
+.markdown-html-windowed > .markdown-html-viewport > .markdown-html-window {
+	position: sticky;
+	inset-block-start: calc(-1 * var(--html-preview-scroll-padding, 0px));
+	block-size: calc(var(--html-preview-window-height) * var(--html-preview-scale));
+}
+
+.markdown-html-window > webview {
 	position: absolute;
 	inset: 0 auto auto 0;
-	inline-size: 100%;
-	block-size: 100%;
+	left: max(0px, calc((100cqi - var(--html-preview-width, 100cqi) * var(--html-preview-scale)) / 2));
+	inline-size: var(--html-preview-width, 100%);
+	block-size: var(--html-preview-window-height, var(--html-preview-height, 100%));
 	transform-origin: top left;
-	scale: 1;
+	scale: var(--html-preview-scale);
 }
 
 .markdown-embed-media :is(video, audio) {

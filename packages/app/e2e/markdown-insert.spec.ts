@@ -368,7 +368,7 @@ test("the Markdown editor and embedded notes use the library scrollbar style", a
 	}
 });
 
-test("visible HTML wiki embeds run scripts and keep their guest across Markdown modes", async ({ loomPage: page, electronApp }) => {
+test("HTML wiki embeds load before scrolling into view and keep their guest across Markdown modes", async ({ loomPage: page, electronApp }) => {
 	test.skip(!electronApp, "isolated Electron required");
 	const root = await libraryPath(page);
 	await writeFile(join(root, "report.html"), `<!doctype html><html><head><style>h1 { color: rgb(20, 60, 100); }</style></head>
@@ -406,8 +406,19 @@ test("visible HTML wiki embeds run scripts and keep their guest across Markdown 
 	await expect.poll(() => status(preview)).toBe("Updated");
 	await page.getByRole("button", { name: "Reading mode", exact: true }).click();
 	await expect.poll(() => status(preview)).toBe("Updated");
-	await delayed.scrollIntoViewIfNeeded();
+	await editor.locator(".markdown-note-embed-content").scrollIntoViewIfNeeded();
+	const delayGap = await delayed.evaluate((node) => {
+		const scroller = node.closest<HTMLElement>(".markdown-note-embed-content")!;
+		const bottom = scroller.getBoundingClientRect().bottom;
+		scroller.scrollTop += node.getBoundingClientRect().top - bottom - 120;
+		return node.getBoundingClientRect().top - bottom;
+	});
+	expect(delayGap).toBeGreaterThan(90);
+	await expect(delayed).not.toBeInViewport();
 	await expect.poll(() => status(delayedPreview), { timeout: HTML_PREVIEW_LOAD_TIMEOUT }).toBe("Running");
+	await delayed.scrollIntoViewIfNeeded();
+	await expect(delayed).toBeInViewport();
+	expect(await status(delayedPreview)).toBe("Running");
 	expect(await delayed.evaluate((node) => node.getBoundingClientRect().height)).toBe(height);
 });
 
@@ -462,6 +473,19 @@ test("responsive HTML embeds lay out at the Markdown column width", async ({ loo
 		await expect.poll(columnWidth).toBeLessThan(before - 100);
 		await expect.poll(async () => (await guest.boundingBox())?.width ?? Infinity).toBeLessThan(before - 100);
 		expect(await sizing()).toEqual({ viewport: before, content: before });
+
+		// Read both boxes before ResizeObserver can run, as happens during a layout update.
+		const widthChange = await frame.evaluate((node) => {
+			const preview = node.querySelector("webview")!;
+			const before = preview.getBoundingClientRect().width;
+			const width = node.style.inlineSize;
+			try {
+				node.style.inlineSize = "calc(100% - 32px)";
+				return before - preview.getBoundingClientRect().width;
+			} finally { node.style.inlineSize = width; }
+		});
+		expect(widthChange).toBeGreaterThan(30);
+
 		await heightTrace.evaluate((trace) => trace.start());
 	} finally {
 		await page.mouse.up();
@@ -475,6 +499,71 @@ test("responsive HTML embeds lay out at the Markdown column width", async ({ loo
 	await expect.poll(columnWidth).toBeLessThan(draggedWidth);
 	const after = await columnWidth();
 	await expect.poll(sizing).toEqual({ viewport: after, content: after });
+});
+
+test("a tall HTML embed follows the Markdown scroll through a viewport-sized guest", async ({ loomPage: page, electronApp }) => {
+	test.skip(!electronApp, "isolated Electron required");
+	const root = await libraryPath(page);
+	await writeFile(join(root, "tall.html"), `<!doctype html><style>
+		body { margin: 0; } main { height: 2100px; }
+		button { margin: 1200px 48px 0; }
+	</style><main><button onclick="this.textContent = 'Clicked'">In the middle</button></main>`);
+	await writeFile(join(root, "commands.md"), "# Tall diagram\n\n![[tall.html]]\n\n" + "Following paragraph.\n\n".repeat(40));
+	await writeFile(join(root, "other.md"), "# Another tab");
+	const openTab = (name: string) => page.locator(".library-sidebar .asset-row").filter({ hasText: name }).click({ button: "middle" });
+	const noteTab = page.getByRole("tab", { name: "commands.md", exact: true });
+	await openTab("commands.md");
+	const editor = page.locator(".markdown-editor-input");
+	const frame = editor.locator(".markdown-embed-html");
+	const guest = frame.locator("webview");
+	const scroller = editor.locator(".cm-scroller");
+	const scrollInfo = () => inPreview(guest, "({ height: innerHeight, scrollY, fullHeight: document.documentElement.scrollHeight })");
+	await expect(frame).toHaveClass(/\bmarkdown-html-windowed\b/);
+	await expect.poll(scrollInfo).toMatchObject({ fullHeight: 2100, scrollY: 0 });
+	const initialHeight = await frame.evaluate((node) => node.clientHeight);
+	expect(initialHeight).toBeGreaterThan(2000);
+	const guestHeight = (await scrollInfo() as { height: number }).height;
+	expect(guestHeight).toBeLessThan(initialHeight);
+
+	await scroller.evaluate((node) => { node.scrollTop += 940; });
+	await expect.poll(async () => (await scrollInfo() as { scrollY: number })?.scrollY).toBeGreaterThan(800);
+	const box = (await guest.boundingBox())!;
+	expect(Math.abs(box.y - (await scroller.boundingBox())!.y)).toBeLessThan(2);
+	const middle = await inPreview(guest, `(() => {
+		const { x, y, width, height } = document.querySelector("button").getBoundingClientRect();
+		return { x: x + width / 2, y: y + height / 2 };
+	})()`) as { x: number; y: number };
+	await page.mouse.click(box.x + middle.x, box.y + middle.y);
+	await expect.poll(() => inPreview(guest, 'document.querySelector("button").textContent')).toBe("Clicked");
+
+	const before = await scroller.evaluate((node) => node.scrollTop);
+	await page.mouse.move(box.x + 40, box.y + 100);
+	await page.mouse.wheel(0, -340);
+	await expect.poll(() => scroller.evaluate((node) => node.scrollTop)).toBeLessThan(before - 200);
+	await expect.poll(async () => (await scrollInfo() as { scrollY: number })?.scrollY).toBeLessThan(700);
+	expect(await frame.evaluate((node) => node.clientHeight)).toBe(initialHeight);
+
+	await openTab("other.md");
+	await noteTab.click();
+	await expect(frame).toHaveClass(/\bmarkdown-html-windowed\b/);
+	await expect.poll(async () => (await scrollInfo() as { scrollY: number })?.scrollY).toBeGreaterThan(300);
+});
+
+for (const [feature, style] of [
+	["fixed controls", "position: fixed; bottom: 0"],
+	["viewport-relative sizing", "height: 14vh"],
+]) test(`a tall HTML embed with ${feature} keeps its document viewport`, async ({ loomPage: page, electronApp }) => {
+	test.skip(!electronApp, "isolated Electron required");
+	const root = await libraryPath(page);
+	await writeFile(join(root, "sized.html"), `<!doctype html><style>
+		body { margin: 0; } main { height: 2100px; } button { ${style}; }
+	</style><main><button>At the bottom</button></main>`);
+	await writeFile(join(root, "commands.md"), "![[sized.html]]");
+	await openNote(page);
+	const frame = page.locator(".markdown-embed-html");
+	const guest = frame.locator("webview");
+	await expect.poll(() => inPreview(guest, "innerHeight"), { timeout: HTML_PREVIEW_LOAD_TIMEOUT }).toBe(2100);
+	await expect(frame).not.toHaveClass(/\bmarkdown-html-windowed\b/);
 });
 
 test("wide and tall HTML embeds scale to the Markdown width and grow with their content", async ({ loomPage: page, electronApp }) => {
