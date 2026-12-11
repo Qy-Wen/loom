@@ -236,6 +236,19 @@ export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLEle
 	view = new EditorView({ parent, state: EditorState.create({ doc: text, extensions }) });
 	view.scrollDOM.classList.add("thin-scroll");
 	applyMarkdownDefaultFold(view, host.getDefaultFoldLevel());
+	const measureViewport = () => view.lineBlockAtHeight(view.scrollDOM.scrollTop - view.documentPadding.top);
+	const body = parent.ownerDocument.body;
+	let viewportWidth: number | undefined;
+	const resize = new ResizeObserver(([entry]) => {
+		const { width } = entry.contentRect;
+		if (width === viewportWidth) return;
+		viewportWidth = width;
+		if (!body.classList.contains("resizing-columns")) return;
+		// Apply CodeMirror's scroll correction before painting the newly wrapped lines.
+		view.requestMeasure();
+		measureViewport();
+	});
+	resize.observe(view.scrollDOM);
 	function openEmbedMenu(embed: NonNullable<ReturnType<typeof embedUnderPointer>>): void {
 		const { state } = view;
 		void chooseEmbedAction(state.readOnly, true).then((action) => {
@@ -341,7 +354,6 @@ export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLEle
 		},
 		setMode(next) {
 			if (next === mode) return;
-			const measureViewport = () => view.lineBlockAtHeight(view.scrollDOM.scrollTop - view.documentPadding.top);
 			// Finish pending viewport measurements before saving the scroll anchor after a fresh scroll.
 			measureViewport();
 			// A widget above the viewport can change height when its source is shown or hidden.
@@ -367,6 +379,9 @@ export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLEle
 			if (position !== null) view.dispatch({ selection: { anchor: position }, effects: EditorView.scrollIntoView(position, { y: "start" }) });
 		},
 		focus: () => view.focus(),
-		destroy: () => view.destroy(),
+		destroy: () => {
+			resize.disconnect();
+			view.destroy();
+		},
 	};
 }

@@ -17,6 +17,52 @@ async function openLibrary(page: Page, app: ElectronApplication, root: string): 
 
 const selectFile = (page: Page, name: string) => page.locator(".library-sidebar, aside").first().locator(".asset-row").filter({ hasText: name }).first().click();
 
+test("Markdown rewraps during a library resize without a frame at the old scroll position", async ({ loomPage: page, electronApp }) => {
+	test.skip(!electronApp, "isolated Electron required");
+	await electronApp!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1320, 850));
+	const root = () => page.evaluate(async () => (await window.loom.getLibrarySnapshot()).rootPath);
+	await expect.poll(root).toBeTruthy();
+	const paragraphs = Array.from({ length: 16 }, (_, index) =>
+		"Markdown paragraphs of different lengths ".repeat(2 + index % 5).trimEnd(),
+	).join("\n\n");
+	await writeFile(join((await root())!, "resize.md"), `${paragraphs}\n\nResize anchor\n\n${paragraphs}\n\n${paragraphs}`);
+	await selectFile(page, "resize.md");
+
+	const marker = page.locator(".markdown-editor-input .cm-line").filter({ hasText: "Resize anchor" });
+	const trace = await marker.evaluateHandle((line) => {
+		const scroll = line.closest(".cm-scroller")!;
+		const offset = () => line.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+		scroll.scrollTop += offset() - 40;
+		const start = { width: scroll.clientWidth, height: scroll.scrollHeight, offset: offset() };
+		const samples: { width: number; offset: number; height: number }[] = [];
+		const resize = new ResizeObserver(() => {
+			const width = scroll.clientWidth;
+			if (width !== start.width) samples.push({ width, offset: offset(), height: scroll.scrollHeight });
+		});
+		resize.observe(scroll);
+		return { start, samples, stop: () => resize.disconnect() };
+	});
+	const start = await trace.evaluate(({ start }) => start);
+	const divider = (await page.locator(".library-resize").boundingBox())!;
+	const x = divider.x + divider.width / 2;
+	const y = divider.y + divider.height / 2;
+	await page.mouse.move(x, y);
+	await page.mouse.down();
+	try {
+		for (const distance of [80, 145, 220, 155, 65]) {
+			await page.mouse.move(x + distance, y, { steps: 8 });
+			await expect.poll(() => trace.evaluate(({ samples }) => samples.at(-1)?.width)).toBe(start.width - distance);
+		}
+		const samples = await trace.evaluate(({ samples }) => samples);
+		expect(Math.max(...samples.map(({ height }) => height))).toBeGreaterThan(start.height);
+		expect(Math.max(...samples.map(({ offset }) => Math.abs(offset - start.offset)))).toBeLessThan(4);
+	} finally {
+		await page.mouse.up();
+		await trace.evaluate((observer) => observer.stop());
+		await trace.dispose();
+	}
+});
+
 test("Markdown opens in edit mode and switches modes in one view without losing history or position", async ({ loomPage, electronApp }) => {
 	test.skip(!electronApp, "isolated Electron required");
 	const rootPath = () => loomPage.evaluate(async () => (await window.loom.getLibrarySnapshot()).rootPath);

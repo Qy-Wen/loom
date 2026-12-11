@@ -32,6 +32,16 @@ export const canvasEmbedHeight = StateField.define<number>({
 	update: (height, transaction) => transaction.effects.find((effect) => effect.is(setCanvasEmbedHeight))?.value ?? height,
 });
 
+const setHtmlEmbedHeight = StateEffect.define<{ assetId: string; height: number }>();
+export const htmlEmbedHeights = StateField.define<ReadonlyMap<string, number>>({
+	create: () => new Map(),
+	update(heights, transaction) {
+		const measured = transaction.effects.find((effect) => effect.is(setHtmlEmbedHeight))?.value;
+		if (!measured) return heights;
+		return new Map(heights).set(measured.assetId, measured.height);
+	},
+});
+
 /** Measure the CSS layout so CodeMirror can reserve the same height outside its viewport. */
 export const canvasEmbedSizing = ViewPlugin.fromClass(class {
 	private readonly probe: HTMLElement;
@@ -75,8 +85,11 @@ export class WikiEmbedWidget extends WidgetType {
 	readonly open: ((assetId: string, anchor?: string) => void) | undefined;
 	readonly context: MarkdownRenderContext | undefined;
 	private readonly layoutHeight: number;
+	private readonly measureHeight: boolean;
 
-	constructor(length: number, assetId: string, anchor: string | undefined, html: string, open?: (assetId: string, anchor?: string) => void, context?: MarkdownRenderContext, estimatedHeight = -1) {
+	constructor(length: number, assetId: string, anchor: string | undefined, html: string, open?: (assetId: string, anchor?: string) => void, context?: MarkdownRenderContext, {
+		estimatedHeight = -1, measureHeight = false,
+	} = {}) {
 		super();
 		this.length = length;
 		this.assetId = assetId;
@@ -85,6 +98,7 @@ export class WikiEmbedWidget extends WidgetType {
 		this.open = open;
 		this.context = context;
 		this.layoutHeight = estimatedHeight;
+		this.measureHeight = measureHeight;
 	}
 
 	get estimatedHeight(): number { return this.layoutHeight; }
@@ -98,7 +112,7 @@ export class WikiEmbedWidget extends WidgetType {
 	}
 
 	private sameContent(other: WikiEmbedWidget): boolean {
-		return this.length === other.length && this.html === other.html && this.context === other.context;
+		return this.length === other.length && this.html === other.html && this.context === other.context && this.measureHeight === other.measureHeight;
 	}
 
 	toDOM(view: EditorView): HTMLElement {
@@ -117,7 +131,15 @@ export class WikiEmbedWidget extends WidgetType {
 		loads.set(element, controller);
 		if (this.context) void hydrateMarkdownEmbeds(element, { ...this.context, interactiveHtml: true }, controller.signal);
 		else observeHtmlEmbeds(element, controller.signal);
-		const observer = new ResizeObserver(() => view.requestMeasure());
+		const observer = new ResizeObserver(([entry]) => {
+			if (this.measureHeight && element.isConnected) {
+				const height = Math.round(entry.contentRect.height);
+				const known = view.state.field(htmlEmbedHeights, false)?.get(this.assetId);
+				// Keep the height in the editor's layout even when the HTML guest scrolls out of its viewport.
+				if (height > 0 && height !== known) view.dispatch({ effects: setHtmlEmbedHeight.of({ assetId: this.assetId, height }) });
+			}
+			view.requestMeasure();
+		});
 		observer.observe(element);
 		observers.set(element, observer);
 		return element;

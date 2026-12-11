@@ -5,6 +5,7 @@ import { Decoration, type DecorationSet, EditorView, keymap, ViewPlugin, type Vi
 import type { Asset } from "@loom/core";
 import { isCanvasFile } from "../../../shared/canvas.ts";
 import { isMarkdownFile } from "../../../shared/markdown-file.ts";
+import { isHtmlFile } from "../../../shared/text-file.ts";
 import { createAssetLookup, matchWikiLink, resolveLinkTarget, resolveWikiTarget, type AssetLookup } from "@loom/core/references";
 import { assetPreviewUrl } from "../../assets/asset-utils.ts";
 import { anchorOf } from "./heading-key.ts";
@@ -19,7 +20,7 @@ import { parseTable } from "./table.ts";
 import { editorHeading } from "./editor-heading.ts";
 import { isPassthroughHref } from "./markdown.ts";
 import { FILE_EXTENSION_CLASS, FILE_LINK_CLASS, fileExtensionLabel, renderAssetEmbed } from "./embed-renderers.ts";
-import { canvasEmbedHeight, canvasEmbedSizing, editingEmbed, WikiEmbedWidget } from "./live-embed.ts";
+import { canvasEmbedHeight, canvasEmbedSizing, editingEmbed, htmlEmbedHeights, WikiEmbedWidget } from "./live-embed.ts";
 import { imageLayout, ImageWidget, LIVE_IMAGE_MAX_HEIGHT, liveImageSizing } from "./live-image.ts";
 
 /**
@@ -1054,6 +1055,7 @@ export function wikiEmbedDecorations(state: EditorState): DecorationSet {
 	const found: Range<Decoration>[] = [];
 	const editing = state.field(editingEmbed, false);
 	const canvasHeight = state.field(canvasEmbedHeight, false);
+	const htmlHeights = state.field(htmlEmbedHeights, false);
 	const open = state.facet(handlersFacet)?.openAsset;
 	wikiReferences(state, 0, state.doc.length, (match, range) => {
 		if (editing?.from === range.from) return;
@@ -1063,9 +1065,12 @@ export function wikiEmbedDecorations(state: EditorState): DecorationSet {
 		const html = renderAssetEmbed(asset, match, anchor, { interactiveHtml: true });
 		const canvas = isCanvasFile(asset.relativePath);
 		const documentContext = canvas || isMarkdownFile(asset.relativePath) ? context : undefined;
-		const widget = new WikiEmbedWidget(range.to - range.from, asset.assetId, anchor, html, open, documentContext, canvas ? canvasHeight : undefined);
 		const line = state.doc.lineAt(range.from);
-		const block = canvas && range.from === line.from && range.to === line.to;
+		const standalone = range.from === line.from && range.to === line.to;
+		const block = canvas && standalone;
+		const measureHeight = standalone && isHtmlFile(asset.relativePath);
+		const estimatedHeight = canvas ? canvasHeight : measureHeight ? htmlHeights?.get(asset.assetId) : undefined;
+		const widget = new WikiEmbedWidget(range.to - range.from, asset.assetId, anchor, html, open, documentContext, { estimatedHeight, measureHeight });
 		found.push(Decoration.replace({ widget, block }).range(range.from, range.to));
 	}, true);
 	return Decoration.set(found);
@@ -1078,12 +1083,13 @@ const embedDecorations = StateField.define<DecorationSet>({
 			|| startState.field(libraryField, false) !== state.field(libraryField, false)
 			|| startState.field(editingEmbed, false) !== state.field(editingEmbed, false)
 			|| startState.field(canvasEmbedHeight, false) !== state.field(canvasEmbedHeight, false)
+			|| startState.field(htmlEmbedHeights, false) !== state.field(htmlEmbedHeights, false)
 			? wikiEmbedDecorations(state) : value;
 	},
 	provide: (field) => EditorView.decorations.from(field),
 });
 
-export const liveEmbeds = [editingEmbed, canvasEmbedHeight, embedDecorations, canvasEmbedSizing];
+export const liveEmbeds = [editingEmbed, canvasEmbedHeight, htmlEmbedHeights, embedDecorations, canvasEmbedSizing];
 
 function decorateWiki(state: EditorState, context: LiveContext, match: WikiMatch, range: WikiRange, found: Range<Decoration>[]): void {
 	const asset = resolveWikiTarget(match.target, context.lookup);

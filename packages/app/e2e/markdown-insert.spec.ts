@@ -549,6 +549,32 @@ test("a tall HTML embed follows the Markdown scroll through a viewport-sized gue
 	await expect.poll(async () => (await scrollInfo() as { scrollY: number })?.scrollY).toBeGreaterThan(300);
 });
 
+test("a measured HTML embed keeps its height outside the Markdown viewport", async ({ loomPage: page, electronApp }) => {
+	test.skip(!electronApp, "isolated Electron required");
+	const root = await libraryPath(page);
+	await writeFile(join(root, "tall.html"), '<!doctype html><body style="margin:0"><main style="height:2400px">Tall content</main>');
+	await writeFile(join(root, "commands.md"), "# Start\n\n![[tall.html]]\n\n" + "Following paragraph.\n\n".repeat(140));
+	await openNote(page);
+	const scroller = page.locator(".markdown-editor-input .cm-scroller");
+	const embed = scroller.locator(".markdown-embed-html");
+	await expect.poll(() => embed.evaluate((element) => element.clientHeight), { timeout: HTML_PREVIEW_LOAD_TIMEOUT }).toBeGreaterThan(2200);
+	await scroller.evaluate((element) => { element.scrollTop = 4100; });
+	await expect(embed).toHaveCount(0);
+	const height = await scroller.evaluate((element) => element.scrollHeight);
+
+	// Force CodeMirror to rebuild its height map while it cannot measure the embed from the DOM.
+	await scroller.evaluate((element) => { element.querySelector<HTMLElement>(".cm-content")!.style.whiteSpace = "pre"; });
+	await electronApp!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1010, 740));
+	await expect.poll(async () => Math.abs((await scroller.evaluate((element) => element.scrollHeight)) - height)).toBeLessThan(180);
+
+	const bounds = (await scroller.boundingBox())!;
+	await page.mouse.move(bounds.x + 10, bounds.y + 60);
+	await page.mouse.wheel(0, -5500);
+	await expect.poll(() => embed.evaluate((element) => element.clientHeight), { timeout: HTML_PREVIEW_LOAD_TIMEOUT }).toBeGreaterThan(2200);
+	await expect.poll(() => scroller.evaluate((element) => element.scrollTop)).toBe(0);
+	await expect(scroller.locator(".cm-line").filter({ hasText: "Start" })).toBeInViewport();
+});
+
 for (const [feature, style] of [
 	["fixed controls", "position: fixed; bottom: 0"],
 	["viewport-relative sizing", "height: 14vh"],
