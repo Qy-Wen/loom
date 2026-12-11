@@ -183,6 +183,37 @@ describe("ladybug graph store persist", () => {
 			await rm(root, { recursive: true, force: true });
 		}
 	});
+
+	it("serializes concurrent reads and writes without buffer pool exhaustion or persist races", async () => {
+		const root = await mkdtemp(join(tmpdir(), "loom-ladybug-concurrent-"));
+		const paths = new LibraryPaths(root);
+		const store = new LadybugGraphStore();
+		try {
+			await store.open(paths);
+			await store.upsertRelation({ relationId: "m1", fromAssetId: "a", toAssetId: "b", type: "similar", source: "manual" });
+
+			const initialBurst = Array.from({ length: 100 }, () => store.listAllRelations());
+			const write1 = store.replaceReferences("a", "markdown", ["b", "c"]);
+			const write2 = store.upsertRelation({ relationId: "m2", fromAssetId: "c", toAssetId: "d", type: "derived", source: "manual" });
+			const afterWrites = Array.from({ length: 100 }, () => store.listAllRelations());
+
+			const [before, , , after] = await Promise.all([
+				Promise.all(initialBurst),
+				write1,
+				write2,
+				Promise.all(afterWrites),
+			]);
+			assert.ok(before.every((rows) => rows.some((row) => row.relationId === "m1")));
+			for (const rows of after) {
+				assert.equal(rows.length, 4);
+				assert.ok(rows.some((row) => row.relationId === "m2"));
+				assert.ok(rows.some((row) => row.fromAssetId === "a" && row.toAssetId === "c" && row.source === "markdown"));
+			}
+		} finally {
+			await store.close();
+			await rm(root, { recursive: true, force: true });
+		}
+	});
 });
 
 describe("normalizeRelationType", () => {

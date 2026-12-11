@@ -249,6 +249,7 @@ export function App(): React.JSX.Element {
 	});
 	const selectedAssetIdRef = useRef<string | null>(null);
 	const detailRequests = useRef(new DetailRequestScope());
+	const graphEdgesRefresh = useRef({ inFlight: false, dirty: false });
 	detailRequests.current.select(viewedAssetId);
 	const {
 		shellRef,
@@ -473,9 +474,7 @@ export function App(): React.JSX.Element {
 				readDetail("text_embed", change.assetId, () => window.loom.getTextEmbedStatus(change.assetId), setTextEmbed);
 			}
 			if (change.type === "upsert" || change.type === "remove" || change.type === "reset") {
-				const currentLibrary = detailRequests.current.libraryGuard();
-				void window.loom.listGraphRelations().then((edges) => { if (currentLibrary()) setGraphEdges(edges); })
-					.catch(() => { if (currentLibrary()) setGraphEdges([]); });
+				scheduleGraphEdgesRefresh();
 				if (selectedAssetIdRef.current) {
 					const assetId = selectedAssetIdRef.current;
 					readDetail("relations", assetId, () => window.loom.getAssetRelations(assetId), setRelations, () => setRelations(EMPTY_RELATIONS));
@@ -483,6 +482,24 @@ export function App(): React.JSX.Element {
 			}
 		});
 	}, []);
+
+	function scheduleGraphEdgesRefresh(): void {
+		const state = graphEdgesRefresh.current;
+		if (state.inFlight) {
+			state.dirty = true;
+			return;
+		}
+		state.inFlight = true;
+		state.dirty = false;
+		const currentLibrary = detailRequests.current.libraryGuard();
+		void window.loom.listGraphRelations()
+			.then((edges) => { if (currentLibrary()) setGraphEdges(edges); })
+			.catch(() => { if (currentLibrary()) setGraphEdges([]); })
+			.finally(() => {
+				state.inFlight = false;
+				if (state.dirty) scheduleGraphEdgesRefresh();
+			});
+	}
 
 	function readDetail<T>(lane: string, assetId: string, read: () => Promise<T>, apply: (value: T) => void, failed?: () => void): void {
 		const current = detailRequests.current.request(lane, assetId);
@@ -494,9 +511,7 @@ export function App(): React.JSX.Element {
 
 	useEffect(() => {
 		if (workbenchView !== "graph" || !library.rootPath) return;
-		const currentLibrary = detailRequests.current.libraryGuard();
-		void window.loom.listGraphRelations().then((edges) => { if (currentLibrary()) setGraphEdges(edges); })
-			.catch(() => { if (currentLibrary()) setGraphEdges([]); });
+		scheduleGraphEdgesRefresh();
 	}, [workbenchView, library.rootPath, library.assets.length]);
 
 	useEffect(() => {
