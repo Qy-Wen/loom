@@ -1,4 +1,4 @@
-type WorkspacePreference = "workbench" | "activeSession" | "sessionTabOrder";
+type WorkspacePreference = "workbench" | "activeSession" | "sessionTabOrder" | "expandedFolders";
 
 function storageKey(root: string, preference: WorkspacePreference): string {
 	return `loom.workspace.${preference}:${root}`;

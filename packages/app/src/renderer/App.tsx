@@ -77,6 +77,7 @@ import { pruneCanvasSaves } from "./workbench/canvas/canvas-saves.ts";
 import { flushPendingSaves } from "./workbench/pending-saves.ts";
 import { existingLocation, remapLocation, ROOT_LOCATION, sameLocation, type BrowseLocation } from "./workbench/browser/folder-browser-model.ts";
 import { useLibraryDisplay, type LibraryDisplay } from "./library/use-library-display.ts";
+import { removeFolderFromSet, useExpandedFolders } from "./library/use-expanded-folders.ts";
 import { TableView } from "./workbench/table/table-view.tsx";
 import { TabStrip } from "./workbench/tab-strip.tsx";
 import { useAssetHistory } from "./workbench/asset-history.ts";
@@ -206,7 +207,7 @@ export function App(): React.JSX.Element {
 		window.addEventListener("focus", onFocus);
 		return () => window.removeEventListener("focus", onFocus);
 	}, [cutItems, refreshCutItems]);
-	const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(() => new Set());
+	const { collapsedFolders, setCollapsedFolders, resetCollapsedFolders } = useExpandedFolders(library.rootPath, library.folders);
 	const [composerAttach, setComposerAttach] = useState<ComposerReference | null>(null);
 	const visibleAssetId = workbenchView === "library" && libraryAssetId && assetIds.has(libraryAssetId) ? libraryAssetId : null;
 	const navigation = useAssetHistory(library.rootPath, visibleAssetId, assetIds);
@@ -410,7 +411,7 @@ export function App(): React.JSX.Element {
 		void window.loom.getLibrarySnapshot().then(async (snapshot) => {
 			if (!initialLibrary()) return;
 			setLibrary(snapshot);
-			setCollapsedFolders(new Set(snapshot.folders));
+			resetCollapsedFolders(snapshot.rootPath, snapshot.folders);
 			if (snapshot.rootPath) {
 				const propertySnapshot = await window.loom.getPropertySnapshot();
 				if (!initialLibrary()) return;
@@ -440,7 +441,7 @@ export function App(): React.JSX.Element {
 				setPicked((current) => withoutKey(current, assetKey(change.assetId)));
 			}
 			if (change.type === "reset") {
-				setCollapsedFolders(new Set(change.snapshot.folders));
+				resetCollapsedFolders(change.snapshot.rootPath, change.snapshot.folders);
 				setPicked(emptyTreeSelection);
 				setCutItems(null);
 				setLocation(ROOT_LOCATION);
@@ -449,6 +450,7 @@ export function App(): React.JSX.Element {
 			if (change.type === "folder_rename") followFolder(change.from, change.to);
 			if (change.type === "folder_remove") {
 				const prefix = `${change.relativePath}/`;
+				setCollapsedFolders((current) => removeFolderFromSet(current, change.relativePath));
 				setPicked((current) => withoutFolder(current, change.relativePath));
 				setRenamingFolder((current) => {
 					if (!current) return current;
@@ -1521,7 +1523,7 @@ export function App(): React.JSX.Element {
 				setRenamingAssetId(null);
 				setRenamingFolder(null);
 				setCutItems(null);
-				setCollapsedFolders(new Set(snapshot.folders));
+				resetCollapsedFolders(snapshot.rootPath, snapshot.folders);
 				setProperties(propertySnapshot.properties);
 				setPropertyValues(propertySnapshot.values);
 				setGraphEdges(await window.loom.listGraphRelations());
