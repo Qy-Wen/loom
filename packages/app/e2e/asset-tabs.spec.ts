@@ -285,6 +285,7 @@ test("asset tabs can be opened, moved and closed with their files", async ({ loo
 	const names = strip.locator(".asset-tab-name");
 	const tree = loomPage.locator(".library-sidebar, aside").first();
 	const file = (name: string) => tree.locator(".asset-row").filter({ hasText: name }).first();
+	const selectedRows = tree.locator(":is(.asset-row, .folder-row).selected");
 	// A real mouse drag: the welcome page only takes a drop that started from a tree row.
 	async function dragToWorkbench(name: string) {
 		const from = (await file(name).boundingBox())!;
@@ -324,9 +325,11 @@ test("asset tabs can be opened, moved and closed with their files", async ({ loo
 		await expect(strip.getByRole("tab")).toHaveCount(2);
 		await expect(strip.getByRole("tab", { selected: true })).toHaveAccessibleName("beta.png");
 
+		await strip.getByRole("tab", { name: "beta.png" }).click();
+		await expect(file("beta.png")).toHaveClass(/selected/);
 		await strip.getByRole("tab", { name: "alpha.png" }).click();
 		await expect(strip.getByRole("tab", { selected: true })).toHaveAccessibleName("alpha.png");
-		await expect(file("beta.png")).toHaveClass(/selected/);
+		await expect(selectedRows).toHaveCount(0);
 
 		// Two open files with the same name show their folder.
 		const same = (await loomPage.evaluate(() => window.loom.getLibrarySnapshot())).assets.filter((asset) => asset.filename === "same.png");
@@ -340,15 +343,16 @@ test("asset tabs can be opened, moved and closed with their files", async ({ loo
 		await expect(strip.getByRole("tab", { name: "same.png · two" })).toHaveCount(1);
 		await expect(strip.getByRole("tab")).toHaveCount(4);
 
-		// A single click switches tabs and keeps the tree selection and folder collapsed.
+		// A single click switches tabs, clears the tree selection and leaves the folder collapsed.
 		const oneFolder = tree.locator(".folder-row").filter({ hasText: "one" });
 		const oneTab = strip.getByRole("tab", { name: "same.png · one" });
 		const oneFile = tree.locator(".asset-row").filter({ has: loomPage.locator('[data-tooltip="one/same.png"]') });
 		await oneFolder.locator(".folder-chevron").click();
+		await expect(oneFolder).toHaveClass(/selected/);
 		await oneTab.click();
 		await expect(oneTab).toHaveAttribute("aria-selected", "true");
 		await expect(oneTab.locator(".asset-file-icon")).toHaveAttribute("data-kind", "image");
-		await expect(oneFolder).toHaveClass(/selected/);
+		await expect(selectedRows).toHaveCount(0);
 		await expect(oneFile).toHaveCount(0);
 
 		// Double-clicking the active tab expands its folder and locates its file.
@@ -388,9 +392,10 @@ test("asset tabs can be opened, moved and closed with their files", async ({ loo
 		const tabRowBounds = (await tabRow.boundingBox())!;
 		const dockHeadingBounds = (await dockHeading.boundingBox())!;
 		expect(tabRowBounds.y + tabRowBounds.height).toBe(dockHeadingBounds.y + dockHeadingBounds.height);
-		const windowButtons = loomPage.locator(":is(.mac-window-actions, .window-bar.overlay) > button");
+		const windowButtons = loomPage.locator(":is(.mac-window-actions, .window-bar.overlay)")
+			.locator(":scope > button, :scope > .library-open-actions > button");
 		expect(await windowButtons.evaluateAll((buttons) => buttons.map((button) => button.getAttribute("aria-label"))))
-			.toEqual(["Open", "Collapse sidebar", "Back", "Forward"]);
+			.toEqual(["Open", "Recent Libraries", "Collapse sidebar", "Back", "Forward"]);
 		if (await titleBar.evaluate((node) => node.classList.contains("mac"))) {
 			await expect(titleBar).toHaveCSS("-webkit-app-region", "none");
 			const workbenchDrag = titleBar.locator(".window-drag-space");
@@ -402,7 +407,7 @@ test("asset tabs can be opened, moved and closed with their files", async ({ loo
 			const sidebarDrag = tree.locator(".library-window-drag");
 			await expect(sidebarDrag).toHaveCSS("-webkit-app-region", "drag");
 			const actions = loomPage.locator(".mac-window-actions");
-			await expect(actions.getByRole("button")).toHaveCount(4);
+			await expect(actions.getByRole("button")).toHaveCount(5);
 			await expect(actions).toHaveCSS("column-gap", "4px");
 			await expect(titleBar.locator(":scope > button")).toHaveCount(0);
 			const actionsBox = (await actions.boundingBox())!;
@@ -413,7 +418,7 @@ test("asset tabs can be opened, moved and closed with their files", async ({ loo
 			await collapse.focus();
 			await collapse.press("Enter");
 			expect(await actions.boundingBox()).toEqual(actionsBox);
-			await expect(titleBar).toHaveCSS("padding-left", "198px");
+			await expect(titleBar).toHaveCSS("padding-left", "206px");
 			expect((await workbenchDrag.boundingBox())!.x).toBeGreaterThanOrEqual(actionsEnd);
 			await expect(divider).toBeHidden();
 			const expand = actions.getByRole("button", { name: "Expand sidebar" });

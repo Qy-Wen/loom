@@ -755,8 +755,10 @@ export function App(): React.JSX.Element {
 	}
 
 	function activateAssetTab(assetId: string): void {
+		if (tabs.active === assetId) return;
 		setPreviewAssetId(null);
 		setTabs((current) => activateTab(current, assetId));
+		clearLibrarySelection();
 	}
 
 	function locateAssetInTree(assetId: string): void {
