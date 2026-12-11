@@ -8,7 +8,7 @@ import { TracePrivacy } from "./trace-privacy.ts";
 
 type Span = { -readonly [K in keyof LoomTraceSpan]: LoomTraceSpan[K] };
 type Identity = { id: string; traceId: string; conversation?: string };
-type ActiveTrace = { record: LoomTraceRecord; dirty: boolean };
+type ActiveTrace = { record: LoomTraceRecord; dirty: boolean; dirtySpans: Set<string>; dirtyBlobs: Set<string> };
 
 type RecorderOptions = {
 	publish?: (record: LoomTraceRecord) => void;
@@ -88,7 +88,7 @@ export class LiveTelemetry implements TelemetryContext {
 			startedMs: this.timeOrigin + clock, attributes: this.observe(() => this.attributes(options.attributes)) ?? {}, events: [], links: [], status: { status: "ok" } };
 		record.spans.push(row);
 		let settled = false; let explicit = false;
-		const write = (operation: () => void) => { if (!settled && !this.stopped && !this.failed) this.observe(() => { operation(); this.dirty(record); }); };
+		const write = (operation: () => void) => { if (!settled && !this.stopped && !this.failed) this.observe(() => { operation(); this.dirty(record, row.id); }); };
 		const link = (context: TelemetryContext, attributes?: SpanAttributes) => {
 			const target = this.identities.get(context);
 			if (target) row.links = [...row.links, { traceId: target.traceId, spanId: target.id, attributes: this.attributes(attributes) }];
@@ -112,14 +112,14 @@ export class LiveTelemetry implements TelemetryContext {
 			}),
 		};
 		this.identities.set(span, identity);
-		this.observe(() => { this.dirty(record); this.flush(); });
+		this.observe(() => { this.dirty(record, row.id); this.flush(); });
 		try { return await callback(span); }
 		catch (error) {
 			if (!explicit) this.observe(() => { row.status = { status: "error", ...(error instanceof Error ? { error: { name: this.privacy.text(error.name), message: this.privacy.text(error.message) } } : {}) }; });
 			throw error;
 		} finally {
 			settled = true;
-			if (!this.stopped && !this.failed) this.observe(() => { row.endedMs = this.timeOrigin + performance.now(); this.dirty(record); this.flush(); });
+			if (!this.stopped && !this.failed) this.observe(() => { row.endedMs = this.timeOrigin + performance.now(); this.dirty(record, row.id); this.flush(); });
 		}
 	}
 	/** Supplemental content may arrive just after a native request's callback settled. */
@@ -128,18 +128,26 @@ export class LiveTelemetry implements TelemetryContext {
 			if (this.stopped || this.failed) return;
 			const identity = this.identities.get(context); if (!identity) return;
 			const record = this.record(identity);
+			const active = this.traces.get(record.id);
 			const span = record.spans.find((span) => span.id === identity.id) as Span | undefined;
 			if (!span) return;
 			span.attributes = { ...span.attributes, ...attributes };
-			if (blobs && Object.keys(blobs).length) record.blobs = { ...record.blobs, ...blobs };
-			this.dirty(record);
+			if (blobs) {
+				for (const [hash, text] of Object.entries(blobs)) {
+					if (record.blobs?.[hash] !== undefined) continue;
+					record.blobs ??= {};
+					record.blobs[hash] = text;
+					active?.dirtyBlobs.add(hash);
+				}
+			}
+			this.dirty(record, span.id);
 		});
 	}
 	private record(identity: Identity): LoomTraceRecord {
 		let active = this.traces.get(identity.traceId);
 		if (!active) {
 			const saved = this.store.get(identity.traceId);
-			active = { record: saved ?? { id: identity.traceId, threadId: identity.conversation ?? "", at: Date.now(), revision: 0, status: "running", spans: [] }, dirty: false };
+			active = { record: saved ?? { id: identity.traceId, threadId: identity.conversation ?? "", at: Date.now(), revision: 0, status: "running", spans: [] }, dirty: false, dirtySpans: new Set(), dirtyBlobs: new Set() };
 			this.traces.set(identity.traceId, active);
 		}
 		active.record.threadId ||= identity.conversation ?? "";
@@ -151,16 +159,17 @@ export class LiveTelemetry implements TelemetryContext {
 			if (this.stopped || this.failed) return;
 			const record = this.traces.get(id)?.record ?? this.store.get(id);
 			if (!record) return;
-			if (!this.traces.has(id)) this.traces.set(id, { record, dirty: false });
+			if (!this.traces.has(id)) this.traces.set(id, { record, dirty: false, dirtySpans: new Set(), dirtyBlobs: new Set() });
 			update(record); this.dirty(record);
 		});
 	}
 	private attributes(attributes: SpanAttributes | undefined): SpanAttributes {
 		return structuredClone(this.privacy.attributes(attributes ?? {}));
 	}
-	private dirty(record: LoomTraceRecord): void {
+	private dirty(record: LoomTraceRecord, spanId?: string): void {
 		const active = this.traces.get(record.id); if (!active) return;
 		active.dirty = true;
+		if (spanId !== undefined) active.dirtySpans.add(spanId);
 		record.status = this.summarize(record);
 		this.schedule();
 	}
@@ -199,8 +208,10 @@ export class LiveTelemetry implements TelemetryContext {
 		if (this.failed) return;
 		for (const [id, active] of this.traces) if (active.dirty) this.observe(() => {
 			active.record.revision++;
-			if (!this.persist(() => this.store.save(active.record))) return;
+			if (!this.persist(() => this.store.save(active.record, { spans: active.dirtySpans, blobs: active.dirtyBlobs }))) return;
 			active.dirty = false;
+			active.dirtySpans.clear();
+			active.dirtyBlobs.clear();
 			if (this.hasSubscriber()) this.observe(() => this.publish(structuredClone(active.record)));
 			if (active.record.status !== "running" && active.record.spans.every((span) => span.endedMs !== undefined)) this.traces.delete(id);
 		});
@@ -221,7 +232,11 @@ export class LiveTelemetry implements TelemetryContext {
 		this.stopped = true; clearTimeout(this.timer); clearInterval(this.cleanup);
 		for (const active of this.traces.values()) if (active.record.status === "running") {
 			active.record.status = "interrupted"; active.dirty = true;
-			active.record.spans = active.record.spans.map((span) => span.endedMs === undefined ? { ...span, endedMs: Date.now(), interrupted: true } : span);
+			active.record.spans = active.record.spans.map((span) => {
+				if (span.endedMs !== undefined) return span;
+				active.dirtySpans.add(span.id);
+				return { ...span, endedMs: Date.now(), interrupted: true };
+			});
 		}
 		this.flush(); this.traces.clear(); this.measurements.clear(); this.observe(() => this.store.close());
 	}

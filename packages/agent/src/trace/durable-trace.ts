@@ -58,7 +58,7 @@ export class DurableTrace {
 			return {
 				telemetry,
 				partial: (message) => {
-					if (!message.content.length || Date.now() - lastUpdate < 100) return;
+					if (!message.content.length || Date.now() - lastUpdate < 250) return;
 					lastUpdate = Date.now(); output(message.content);
 				},
 				end: (message) => { output(message.content); this.flush(); },

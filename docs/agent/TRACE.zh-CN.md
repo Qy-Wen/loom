@@ -13,7 +13,7 @@ Loom（所有构建，含发布版）将 trace 和指标保存到 `<素材库>/.
 - `DurableTrace.models()` 仅向已有原生请求 span 补充脱敏输入输出，不创建请求 span，不通过 signal 或 checkpoint 推断任务归属。
 - 工具 hook 补充参数；commit 内容观察器采集已完成处理的模型工具结果和嵌套程序结果（含审批拒绝、中断诊断），不采集裁剪前的 `afterTool` 结果。`DurableTrace` 仅从已提交状态更新 submission 摘要，并集中处理窗口状态规则；recorder 不解释 durable 事件。`ToolGate` 在审批等待期间记录 `loom.approval`。
 - 原生输入提交各自建立根 trace。specialist 输入通过 links 关联调用它的工具，窗口展示关联；嵌套工具沿用原生 parent 关系。
-- 独立 SQLite WAL 不参与 `.loom/agents/sessions/loom.sqlite` 的事务。请求发出前保存开始记录，内容更新按 100ms 合并，原生 span 结束时刷新。Trace 窗口未打开时跳过实时快照克隆与 IPC 推送。诊断写入失败会停用采集，Chat 继续运行。
+- 独立 SQLite WAL（`synchronous=NORMAL`）不参与 `.loom/agents/sessions/loom.sqlite` 的事务，将 trace 元数据、span 与 blob 分表存储（`traces`、`trace_spans`、`trace_blobs`）。每次刷新仅增量写入变更的 span 与新增 blob，不再整条重写；流式模型输出按 250ms 节流，内容更新按 100ms 合并，原生 span 结束时刷新。Trace 窗口未打开时跳过实时快照克隆与 IPC 推送。诊断写入失败会停用采集，Chat 继续运行。
 
 崩溃后，未结束 span 标为 `interrupted`。原生 carrier 将恢复任务接回同一 trace，中断 attempt 仍保留。Trace 不调度、不重放工具。
 

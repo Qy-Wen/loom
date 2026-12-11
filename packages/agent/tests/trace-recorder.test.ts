@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { LibraryPaths } from "@loom/core/paths";
 import { createTelemetryAdapterConformance } from "@earendil-works/pi-telemetry/testing";
 import { NOOP_TELEMETRY_CONTEXT, type RecordedTelemetryMeasurement } from "@earendil-works/pi-telemetry";
 import { MAX_METRIC_EXEMPLARS } from "../src/trace/trace-metrics.ts";
@@ -209,5 +210,39 @@ test("hasSubscriber skips live publishing while still persisting traces", async 
 		assert.ok(published > 0);
 		const saved = store.list(5)[0]!;
 		assert.deepEqual(saved.spans.map((span) => span.name), ["root", "child-1", "child-2"]);
+	} finally { recorder.stop(); await rm(root, { recursive: true, force: true }); }
+});
+
+test("incremental flushes skip untouched spans and replace legacy v1 schema", async () => {
+	const root = await mkdtemp(join(tmpdir(), "loom-trace-incremental-"));
+	const dir = new LibraryPaths(root).traces;
+	await mkdir(dir, { recursive: true });
+	const legacyDb = new DatabaseSync(join(dir, "telemetry.sqlite"));
+	legacyDb.exec("CREATE TABLE traces (id TEXT PRIMARY KEY, thread_id TEXT, at INTEGER, updated_at INTEGER, revision INTEGER, status TEXT, submission_id INTEGER, body TEXT)");
+	legacyDb.prepare("INSERT INTO traces VALUES (?, ?, ?, ?, ?, ?, ?, ?)").run("legacy", "1", Date.now(), Date.now(), 1, "completed", null, JSON.stringify({ id: "legacy", threadId: "1", at: Date.now(), revision: 1, status: "completed", spans: [] }));
+	legacyDb.close();
+
+	const store = await TraceStore.open(root);
+	const dirtyCounts: number[] = [];
+	const originalSave = store.save.bind(store);
+	store.save = (record, dirty) => {
+		dirtyCounts.push(dirty?.spans?.size ?? -1);
+		return originalSave(record, dirty);
+	};
+	const recorder = new LiveTelemetry(store, new TracePrivacy());
+	try {
+		assert.equal(store.get("legacy"), undefined);
+		await recorder.startSpan({ name: "root" }, async (rootSpan) => {
+			await rootSpan.startSpan({ name: "child-1" }, () => {});
+			await rootSpan.startSpan({ name: "child-2" }, (child) => {
+				recorder.content(child, { "loom.io.output": "ok" }, { deadbeef00000001: "blob-text" });
+				recorder.flush();
+			});
+		});
+		// Every incremental flush touched at most 1 span (never rewriting earlier completed spans).
+		assert.ok(dirtyCounts.length >= 4 && dirtyCounts.every((count) => count === 1), `expected 1 dirty span per flush, got ${JSON.stringify(dirtyCounts)}`);
+		const saved = store.list(5)[0]!;
+		assert.deepEqual(saved.spans.map((span) => span.name), ["root", "child-1", "child-2"]);
+		assert.equal(saved.blobs?.deadbeef00000001, "blob-text");
 	} finally { recorder.stop(); await rm(root, { recursive: true, force: true }); }
 });
