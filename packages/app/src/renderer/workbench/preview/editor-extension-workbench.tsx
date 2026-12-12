@@ -1,13 +1,20 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Asset } from "@loom/core";
 import {
-	EDITOR_ACTION_CHANNEL, EDITOR_DOCUMENT_CHANNEL, editorExtensionPartition, editorExtensionUrl,
-	type EditorDocument, type EditorExtension,
+	EDITOR_ACTION_CHANNEL, EDITOR_DOCUMENT_CHANNEL, EDITOR_HISTORY_CHANNEL, EDITOR_TOOLBAR_ACTION_CHANNEL,
+	editorExtensionPartition, editorExtensionUrl,
+	type EditorDocument, type EditorExtension, type EditorToolbarItem,
 } from "../../../shared/editor-extension.ts";
 import { TEXT_FILE_EDIT_LIMIT_BYTES } from "../../../shared/text-file.ts";
 import { useLocale } from "../../locale.tsx";
 import { useTextDocument, type WorkbenchDocuments } from "../documents.ts";
+import { DeleteButton } from "./delete-button.tsx";
+import { parseEditorToolbar } from "./editor-toolbar.ts";
+import { FavoriteButton } from "./favorite-button.tsx";
 import type { TextFileSave } from "./text-file-save.ts";
+
+const emptyToolbar: EditorToolbarItem[] = [];
+type HistoryCommand = "undo" | "redo";
 
 class EditorDraft {
 	readonly undo: string[] = [];
@@ -22,7 +29,7 @@ class EditorDraft {
 		this.save.edit(text, { autosave: false });
 	}
 
-	move(action: "undo" | "redo"): boolean {
+	move(action: HistoryCommand): boolean {
 		const from = this[action];
 		const text = from.pop();
 		if (text === undefined) return false;
@@ -49,11 +56,13 @@ class EditorDraft {
 	}
 }
 
-export function EditorExtensionWorkbench({ asset, extension, documents, actions }: {
+export function EditorExtensionWorkbench({ asset, extension, documents, favorite, onToggleFavorite, onDelete }: {
 	asset: Asset;
 	extension: EditorExtension;
 	documents: WorkbenchDocuments;
-	actions: ReactNode;
+	favorite: boolean;
+	onToggleFavorite: () => void;
+	onDelete?: () => void;
 }): React.JSX.Element {
 	const { t, language } = useLocale();
 	const host = useRef<HTMLDivElement>(null);
@@ -65,11 +74,24 @@ export function EditorExtensionWorkbench({ asset, extension, documents, actions 
 	const { save, failure } = useTextDocument(documents, asset, !tooLarge);
 	const draft = useMemo(() => save && new EditorDraft(save), [save]);
 	const [editing, setEditing] = useState(false);
+	const [toolbar, setToolbar] = useState(emptyToolbar);
 	const [operationFailed, setOperationFailed] = useState(false);
 	const [guestFailed, setGuestFailed] = useState(false);
 	const canShow = !tooLarge && (save?.byteLength ?? 0) <= TEXT_FILE_EDIT_LIMIT_BYTES;
 	const current = useRef({ draft, editing, language, canShow });
 	current.current = { draft, editing, language, canShow };
+
+	function canUseHistory(command: HistoryCommand): boolean {
+		const { draft, editing, canShow } = current.current;
+		return extension.editable && ready.current && canShow && editing && !!draft?.[command].length
+			&& published.current?.text === draft.save.text;
+	}
+
+	function publishHistory(): void {
+		if (!guest.current || !ready.current) return;
+		void guest.current.send(EDITOR_HISTORY_CHANNEL, { undo: canUseHistory("undo"), redo: canUseHistory("redo") })
+			.catch(() => undefined);
+	}
 
 	function publish(): void {
 		const { draft, editing, language, canShow } = current.current;
@@ -78,20 +100,22 @@ export function EditorExtensionWorkbench({ asset, extension, documents, actions 
 		const document: EditorDocument = { text: draft.save.text, language, editing, generation: generation.current };
 		published.current = document;
 		void guest.current.send(EDITOR_DOCUMENT_CHANNEL, document).catch(() => undefined);
+		publishHistory();
 	}
 
-	function run(action: "undo" | "redo" | "save"): void {
+	function run(action: HistoryCommand | "save"): void {
 		const { draft } = current.current;
 		if (!draft || !extension.editable) return;
 		if (action === "save") {
 			void draft.save.flush().catch(() => undefined);
-		} else if (current.current.editing && draft.move(action)) {
+		} else if (canUseHistory(action) && draft.move(action)) {
 			publish();
 		}
 	}
 
 	useLayoutEffect(() => {
 		const container = host.current;
+		setToolbar(emptyToolbar);
 		if (!container || !canShow) return;
 		let active = true;
 		const view = container.ownerDocument.createElement("webview") as Electron.WebviewTag;
@@ -99,25 +123,36 @@ export function EditorExtensionWorkbench({ asset, extension, documents, actions 
 		view.setAttribute("src", editorExtensionUrl(extension.id, extension.revision));
 		const receive = (event: Electron.IpcMessageEvent) => {
 			if (!active || event.channel !== EDITOR_ACTION_CHANNEL) return;
-			const [action, text, incomingGeneration] = event.args as unknown[];
+			const [action, value, incomingGeneration] = event.args as unknown[];
 			if (action === "ready") {
 				ready.current = true;
 				setGuestFailed(false);
 				publish();
+			} else if (action === "toolbar") {
+				const items = parseEditorToolbar(value);
+				if (items) setToolbar(items);
+			} else if (action === "set-editing" && extension.editable && typeof value === "boolean"
+				&& current.current.canShow && ready.current) {
+				setEditing(value);
 			} else if (action === "edit" && extension.editable && current.current.editing && current.current.canShow
-				&& incomingGeneration === generation.current && typeof text === "string"
-				&& published.current && !text.includes("\0") && text.length <= TEXT_FILE_EDIT_LIMIT_BYTES
-				&& new TextEncoder().encode(text).byteLength <= TEXT_FILE_EDIT_LIMIT_BYTES) {
-				published.current = { ...published.current, text };
-				current.current.draft?.edit(text);
+				&& incomingGeneration === generation.current && typeof value === "string"
+				&& published.current && !value.includes("\0") && value.length <= TEXT_FILE_EDIT_LIMIT_BYTES
+				&& new TextEncoder().encode(value).byteLength <= TEXT_FILE_EDIT_LIMIT_BYTES) {
+				published.current = { ...published.current, text: value };
+				current.current.draft?.edit(value);
+				publishHistory();
 			} else if (action === "save" || action === "undo" || action === "redo") {
 				run(action);
 			}
 		};
-		const fail = (event: Electron.DidFailLoadEvent) => {
-			if (event.isMainFrame && event.errorCode !== -3) setGuestFailed(true);
+		const crash = () => {
+			ready.current = false;
+			setToolbar(emptyToolbar);
+			setGuestFailed(true);
 		};
-		const crash = () => setGuestFailed(true);
+		const fail = (event: Electron.DidFailLoadEvent) => {
+			if (event.isMainFrame && event.errorCode !== -3) crash();
+		};
 		view.addEventListener("ipc-message", receive);
 		view.addEventListener("did-fail-load", fail);
 		view.addEventListener("render-process-gone", crash);
@@ -145,7 +180,31 @@ export function EditorExtensionWorkbench({ asset, extension, documents, actions 
 	const title = extension.name[language];
 	const labels = t.editorExtensions;
 	const readFailed = !!failure || operationFailed;
-	const historyMatches = published.current?.text === text;
+	const buttons = toolbar.map((item) => {
+		if ("id" in item) return <button key={`custom:${item.id}`} type="button" disabled={item.disabled} aria-pressed={item.pressed}
+			onClick={() => { void guest.current?.send(EDITOR_TOOLBAR_ACTION_CHANNEL, item.id).catch(() => undefined); }}>
+			{item.label[language]}
+		</button>;
+		if (item.command === "favorite") return <FavoriteButton key="favorite" favorite={favorite} onToggle={onToggleFavorite} />;
+		if (item.command === "delete") return onDelete ? <DeleteButton key="delete" onDelete={onDelete} /> : null;
+		if (!extension.editable) return null;
+		switch (item.command) {
+			case "editMode":
+				return <button key={item.command} type="button" aria-pressed={editing}
+					disabled={!draft || !canShow || readFailed || guestFailed} onClick={() => setEditing(!editing)}>
+					{editing ? t.preview.previewMode : t.preview.editMode}
+				</button>;
+			case "undo":
+			case "redo": {
+				const command = item.command;
+				return <button key={command} type="button" disabled={!canUseHistory(command)}
+					onClick={() => run(command)}>{labels[command]}</button>;
+			}
+			case "save":
+				return <button key={item.command} type="button" disabled={!save?.dirty || save.state === "saving" || save.state === "conflict"}
+					onClick={() => run("save")}>{t.common.save}</button>;
+		}
+	}).filter(Boolean);
 	function reload(): void {
 		if (!draft) return;
 		void draft.save.reload().then(() => {
@@ -157,17 +216,7 @@ export function EditorExtensionWorkbench({ asset, extension, documents, actions 
 
 	return (
 		<section className="extension-editor" aria-label={title}>
-			<div className="document-toolbar" role="toolbar" aria-label={title}>
-				{actions}
-				{extension.editable && <>
-					<button type="button" aria-pressed={editing} disabled={!draft || !canShow || readFailed || guestFailed} onClick={() => setEditing(!editing)}>
-						{editing ? t.preview.previewMode : t.preview.editMode}
-					</button>
-					<button type="button" disabled={!editing || !historyMatches || !draft?.undo.length} onClick={() => run("undo")}>{labels.undo}</button>
-					<button type="button" disabled={!editing || !historyMatches || !draft?.redo.length} onClick={() => run("redo")}>{labels.redo}</button>
-					<button type="button" disabled={!save?.dirty || save.state === "saving" || save.state === "conflict"} onClick={() => run("save")}>{t.common.save}</button>
-				</>}
-			</div>
+			{buttons.length > 0 && <div className="document-toolbar" role="toolbar" aria-label={title}>{buttons}</div>}
 			{!canShow && <div className="markdown-mode-notice" role="note">{t.preview.tooLarge}</div>}
 			{(readFailed || guestFailed) && <div className="markdown-editor-status" role="alert">{labels.openFailed}</div>}
 			{save?.state === "conflict" && <div className="markdown-editor-status" role="alert">

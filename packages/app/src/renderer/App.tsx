@@ -84,6 +84,8 @@ import { TabStrip } from "./workbench/tab-strip.tsx";
 import { useAssetHistory } from "./workbench/asset-history.ts";
 import { activateTab, closeTab, insertTabs, moveTab, openInNewTab, setTabPinned, showPreviewTab, type TabOpenMode } from "./workbench/asset-tabs.ts";
 import { useWorkbenchState } from "./workbench/use-workbench-state.ts";
+import { findEditorExtension } from "../shared/editor-extension.ts";
+import { useEditorExtensions } from "./editor-extensions.ts";
 
 const SettingsPage = lazy(() => import("./settings/settings-page.tsx").then(({ SettingsPage }) => ({ default: SettingsPage })));
 const GraphView = lazy(() => import("./workbench/graph/graph-view.tsx").then(({ GraphView }) => ({ default: GraphView })));
@@ -163,6 +165,7 @@ function applyLibraryChange(current: LibrarySnapshot, change: LibraryChange): Li
 export function App(): React.JSX.Element {
 	useChatTooltips();
 	const { t } = useLocale();
+	const { extensions, loading: loadingExtensions } = useEditorExtensions();
 	const [endpoint, setEndpoint] = useState<AgentEndpoint | null>(null);
 	const [library, setLibrary] = useState<LibrarySnapshot>(EMPTY_LIBRARY);
 	const [libraryOpening, setLibraryOpening] = useState(0);
@@ -375,7 +378,8 @@ export function App(): React.JSX.Element {
 	const gradeVisible = workbenchView === "library" && grading && (!iconMode || previewAsset !== null);
 	const openFile = iconMode ? previewAsset : viewedAsset;
 	const outlineFile = openFile && canvasIds.has(openFile.assetId) ? canvasPreview : openFile;
-	const outlineVisible = workbenchView === "library" && !!outlineFile && isMarkdownFile(outlineFile.filename);
+	const outlineVisible = workbenchView === "library" && !!outlineFile && !loadingExtensions
+		&& isMarkdownFile(outlineFile.filename) && !findEditorExtension(extensions, outlineFile.filename);
 	const [gradeHost, setGradeHost] = useState<HTMLDivElement | null>(null);
 	const [outlineHost, setOutlineHost] = useState<HTMLDivElement | null>(null);
 	// The chat keeps stable callbacks while navigation uses the current workbench state.
@@ -1619,14 +1623,18 @@ export function App(): React.JSX.Element {
 		if (opening) return <div className="preview-loading" role="status">{t.app.opening}</div>;
 		const favorite = library.favoriteAssetIds.includes(asset.assetId);
 		const onToggleFavorite = () => void togglePreviewFavorite(asset);
+		const onDelete = () => void trashPreviewed(asset.assetId);
 		return (
 			<AssetPreview
 				key={`${libraryOpening}:${asset.assetId}`}
 				asset={asset}
 				assets={library.assets}
 				documents={documents}
+				editor={findEditorExtension(extensions, asset.filename)}
+				loadingExtensions={loadingExtensions}
 				favorite={favorite}
 				onToggleFavorite={onToggleFavorite}
+				onDelete={onDelete}
 				onGraded={selectAsset}
 				onOpenAsset={openReference}
 				onAddToChat={attachToChat}
@@ -1647,7 +1655,7 @@ export function App(): React.JSX.Element {
 						}}
 						onLeaveGrade={() => setGradingAssetId(null)}
 						onToggleFavorite={onToggleFavorite}
-						onDelete={() => void trashPreviewed(asset.assetId)}
+						onDelete={onDelete}
 					/>
 				)}
 			/>
@@ -1670,6 +1678,7 @@ export function App(): React.JSX.Element {
 					});
 				}}>
 					<AssetPreview key={`${libraryOpening}:${canvasPreview.assetId}`} asset={canvasPreview} assets={library.assets} documents={documents}
+						editor={findEditorExtension(extensions, canvasPreview.filename)} loadingExtensions={loadingExtensions}
 						onAddToChat={attachToChat}
 						outlineHost={outlineHost}
 						favorite={library.favoriteAssetIds.includes(canvasPreview.assetId)} onToggleFavorite={() => void togglePreviewFavorite(canvasPreview)} />

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { ipcMain, type IpcMainInvokeEvent, type WebContents } from "electron";
 import type { LocalCore } from "@loom/core";
-import { editorExtensionMatches } from "../../shared/editor-extension.ts";
+import { editorExtensionMatches, findEditorExtension } from "../../shared/editor-extension.ts";
 import { IPC } from "../../shared/ipc.ts";
 import { isMarkdownFile } from "../../shared/markdown-file.ts";
 import { isHtmlFile, isPlainTextFile, TEXT_FILE_EDIT_LIMIT_BYTES, type OpenTextDocument } from "../../shared/text-file.ts";
@@ -53,19 +53,17 @@ export function registerTextDocumentIpc(
 			const path = asset.relativePath;
 			const store = isMarkdownFile(path) ? native.markdown : isHtmlFile(path) ? native.html
 				: isPlainTextFile(path) ? plain : custom;
-			const matching = store === custom ? (await packages.list()).filter((extension) => editorExtensionMatches(extension, path)) : [];
-			if (store === custom && !matching.length) throw new Error("No editor for this document");
-			const select = (path: string) => matching.some((extension) => editorExtensionMatches(extension, path));
-			const editable = matching.filter((extension) => extension.editable);
-			const selectWritable = (path: string) => editable.some((extension) => editorExtensionMatches(extension, path));
+			const editor = store === custom ? findEditorExtension(await packages.list(), path) : undefined;
+			if (store === custom && !editor) throw new Error("No editor for this document");
+			const select = editor && ((path: string) => editorExtensionMatches(editor, path));
 			const limit = store === plain || store === custom ? TEXT_FILE_EDIT_LIMIT_BYTES : undefined;
 			const snapshot = await store.read(assetId, limit, select);
 			const handle = randomUUID();
 			handles.set(handle, {
 				read: () => library.run(() => store.read(assetId, limit, select)),
 				save: (text, revision) => library.run(() => {
-					if (store === custom && !editable.length) throw new Error("The text document is read-only");
-					return store.save(assetId, text, revision, selectWritable);
+					if (store === custom && !editor?.editable) throw new Error("The text document is read-only");
+					return store.save(assetId, text, revision, select);
 				}),
 			});
 			return { handle, snapshot };

@@ -880,7 +880,11 @@
 	flex: 1;
 }
 
-.extension-editor > .document-toolbar > button {
+.extension-editor > .document-toolbar {
+	flex-wrap: wrap;
+}
+
+.extension-editor > .document-toolbar > button:not(.preview-favorite-button, .preview-delete-button) {
 	width: auto;
 	padding-inline: var(--lm-space-2);
 	white-space: nowrap;
@@ -892,16 +896,6 @@
 	align-items: flex-start;
 	gap: var(--lm-space-2);
 	padding: var(--lm-space-2) var(--lm-space-5);
-}
-
-.document-view-picker {
-	max-width: min(45vw, 14rem);
-	height: var(--lm-size-lg);
-	border: 1px solid var(--lm-border-default);
-	border-radius: var(--lm-radius-sm);
-	background: var(--lm-surface-hover);
-	color: var(--lm-text-secondary);
-	font: inherit;
 }
 
 .document-toolbar > button {
@@ -925,6 +919,11 @@
 
 .document-toolbar > button:hover:not(:disabled, .document-mode-toggle) {
 	background: var(--lm-surface-hover);
+}
+
+.document-toolbar > .preview-delete-button:hover {
+	background: var(--lm-surface-danger-strong);
+	color: var(--lm-text-danger);
 }
 
 .document-toolbar > button[aria-pressed="true"] {

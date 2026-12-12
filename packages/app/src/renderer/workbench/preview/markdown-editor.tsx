@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { foldedRanges, foldEffect, unfoldEffect } from "@codemirror/language";
 import type { Text } from "@codemirror/state";
@@ -29,11 +29,10 @@ function readDefaultFoldLevel(): MarkdownDefaultFoldLevel {
 }
 
 /** One text, save session and CodeMirror view for live editing, reading and source editing. */
-export function MarkdownEditor({ asset, assets, documents, viewPicker, favorite, onToggleFavorite, onOpenAsset, onAddToChat, registerMarkdown, documentPositions, outlineHost }: {
+export function MarkdownEditor({ asset, assets, documents, favorite, onToggleFavorite, onOpenAsset, onAddToChat, registerMarkdown, documentPositions, outlineHost }: {
 	asset: Asset;
 	assets: Asset[];
 	documents: WorkbenchDocuments;
-	viewPicker: ReactNode;
 	favorite: boolean;
 	onToggleFavorite: () => void;
 	onOpenAsset?: (assetId: string, heading?: string) => void;
@@ -212,7 +211,7 @@ export function MarkdownEditor({ asset, assets, documents, viewPicker, favorite,
 	}
 
 	if (failure) return <>
-		<div className="preview-placeholder"><strong>{filename}</strong><span>{failure}</span>{viewPicker}</div>
+		<div className="preview-placeholder"><strong>{filename}</strong><span>{failure}</span></div>
 		{outlineHost && createPortal(<p className="markdown-outline-message">{t.preview.outlineUnavailable}</p>, outlineHost)}
 	</>;
 	if (!save) return <div className="preview-loading">{t.preview.loadingMarkdown}</div>;
@@ -224,7 +223,6 @@ export function MarkdownEditor({ asset, assets, documents, viewPicker, favorite,
 		<div className="markdown-workbench" ref={rootRef}>
 			<div className="document-toolbar" role="toolbar" aria-label={t.preview.markdownView}>
 				<FavoriteButton favorite={favorite} onToggle={onToggleFavorite} onMouseDown={(event) => event.preventDefault()} />
-				{viewPicker}
 				<DocumentModeButton previewing={mode === "read"} label={toggleLabel} disabled={access === "read"}
 					onMouseDown={(event) => event.preventDefault()} onToggle={toggleReading} />
 				{mode !== "read" && <button type="button" aria-label={t.preview.sourceMode} data-tooltip={t.preview.sourceMode}

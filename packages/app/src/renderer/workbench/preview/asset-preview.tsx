@@ -1,16 +1,18 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import type { Asset } from "@loom/core";
 import type { TextSelectionAttachment } from "@loom/agent";
+import type { EditorExtension } from "../../../shared/editor-extension.ts";
+import { isMarkdownFile } from "../../../shared/markdown-file.ts";
+import { isHtmlFile, isPlainTextFile } from "../../../shared/text-file.ts";
 import { useLocale } from "../../locale.tsx";
-import { useEditorExtensions } from "../../editor-extensions.ts";
 import { assetPreviewUrl, extensionOf } from "../../assets/asset-utils.ts";
 import { isGradeableImage, isGradeableVideo } from "@loom/core/grade";
 import type { RegisterMarkdownHistory } from "../asset-history.ts";
 import type { WorkbenchDocuments } from "../documents.ts";
 import type { DocumentTabPositions } from "./document-tab-position.ts";
+import { DeleteButton } from "./delete-button.tsx";
 import { FavoriteButton } from "./favorite-button.tsx";
 import { MediaFullscreenButton, MediaViewport } from "./media-viewport.tsx";
-import { resolveDocumentViews } from "./document-views.ts";
 
 const GradeView = lazy(() => import("./grade-view.tsx").then(({ GradeView }) => ({ default: GradeView })));
 const MarkdownEditor = lazy(() => import("./markdown-editor.tsx").then(({ MarkdownEditor }) => ({ default: MarkdownEditor })));
@@ -59,8 +61,11 @@ export function AssetPreview({
 	asset,
 	assets,
 	documents,
+	editor,
+	loadingExtensions,
 	favorite,
 	onToggleFavorite,
+	onDelete,
 	onGraded,
 	onOpenAsset,
 	onAddToChat,
@@ -74,8 +79,11 @@ export function AssetPreview({
 	asset: Asset;
 	assets: Asset[];
 	documents: WorkbenchDocuments;
+	editor: EditorExtension | undefined;
+	loadingExtensions: boolean;
 	favorite: boolean;
 	onToggleFavorite: () => void;
+	onDelete?: () => void;
 	onGraded?: (assetId: string) => void;
 	/** Follows a Markdown reference to a file or heading. */
 	onOpenAsset?: (assetId: string, heading?: string) => void;
@@ -87,10 +95,8 @@ export function AssetPreview({
 	grading?: boolean;
 	actions?: ReactNode;
 }): React.JSX.Element {
-	const { t, language } = useLocale();
+	const { t } = useLocale();
 	const [failed, setFailed] = useState(false);
-	const [preference, setPreference] = useState<string>();
-	const { extensions } = useEditorExtensions();
 	const url = assetPreviewUrl(asset);
 	const extension = extensionOf(asset.filename);
 
@@ -139,44 +145,34 @@ export function AssetPreview({
 	if (extension === ".pdf") {
 		return <iframe className="pdf-preview" src={url} title={t.preview.title(asset.filename)} />;
 	}
-	const { views, active } = resolveDocumentViews(asset.filename, extensions, preference);
-	const switchView = views.length > 1 && (
-		<select className="document-view-picker" aria-label={t.preview.openWith} value={active?.id ?? ""}
-			onChange={(event) => setPreference(event.currentTarget.value)}>
-			{!active && <option disabled value="">{t.preview.openWith}</option>}
-			{views.map((view) => <option value={view.id} key={view.id}>
-				{view.kind === "extension" ? view.extension.name[language] : {
-					markdown: t.preview.markdownView, html: t.preview.htmlView, text: t.preview.textView,
-				}[view.id]}
-			</option>)}
-		</select>
-	);
-	if (!active) return <PreviewFallback asset={asset} message={views.length ? t.preview.chooseView : t.preview.unavailable}
-		actions={<>{switchView}{actions}</>} />;
-	if (active.kind === "extension") {
-		const { extension: editor } = active;
+	if (loadingExtensions) return <div className="preview-loading" role="status">{t.common.loading}</div>;
+	if (editor) {
 		return (
 			<Suspense fallback={<div className="preview-loading" role="status">{t.common.loading}</div>}>
 				<EditorExtensionWorkbench key={editor.revision} asset={asset} extension={editor} documents={documents}
-					actions={<>{actions}{switchView}</>} />
+					favorite={favorite} onToggleFavorite={onToggleFavorite} onDelete={onDelete} />
 			</Suspense>
 		);
 	}
-	if (active.id === "markdown") {
+	if (isMarkdownFile(asset.filename)) {
 		return (
 			<Suspense fallback={<div className="preview-loading" role="status">{t.preview.loadingText}</div>}>
-				<MarkdownEditor asset={asset} assets={assets} documents={documents} viewPicker={switchView}
+				<MarkdownEditor asset={asset} assets={assets} documents={documents}
 					favorite={favorite} onToggleFavorite={onToggleFavorite} onOpenAsset={onOpenAsset} onAddToChat={onAddToChat}
 					registerMarkdown={registerMarkdown} documentPositions={documentPositions} outlineHost={outlineHost} />
 			</Suspense>
 		);
 	}
-	return (
-		<Suspense fallback={<div className="preview-loading" role="status">{t.common.loading}</div>}>
-			<TextWorkbench key={active.id} asset={asset} html={active.id === "html"} documents={documents} viewPicker={switchView}
-				favorite={favorite} onToggleFavorite={onToggleFavorite} documentPositions={documentPositions} />
-		</Suspense>
-	);
+	const html = isHtmlFile(asset.filename);
+	if (html || isPlainTextFile(asset.filename)) {
+		return (
+			<Suspense fallback={<div className="preview-loading" role="status">{t.common.loading}</div>}>
+				<TextWorkbench key={html ? "html" : "text"} asset={asset} html={html} documents={documents}
+					favorite={favorite} onToggleFavorite={onToggleFavorite} documentPositions={documentPositions} />
+			</Suspense>
+		);
+	}
+	return <PreviewFallback asset={asset} message={t.preview.unavailable} actions={actions} />;
 }
 
 /** Icon actions under the preview. Grade is a mode for stills and video, not the default view. */
@@ -213,9 +209,7 @@ export function PreviewActions({
 				</button>
 			)}
 			<FavoriteButton favorite={favorite} onToggle={onToggleFavorite} />
-			<button type="button" className="danger" data-tooltip={t.common.delete} aria-label={t.common.delete} onClick={onDelete}>
-				<TrashIcon />
-			</button>
+			<DeleteButton onDelete={onDelete} />
 		</div>
 	);
 }
@@ -244,14 +238,6 @@ function LeaveStillIcon(): React.JSX.Element {
 		<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
 			<rect x="2.2" y="3.2" width="11.6" height="9.6" rx="1.2" fill="none" stroke="currentColor" strokeWidth="1.2" />
 			<path fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinejoin="round" d="m3.4 11 2.6-2.4 1.8 1.6 1.5-1.3L12.6 11" />
-		</svg>
-	);
-}
-
-function TrashIcon(): React.JSX.Element {
-	return (
-		<svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true">
-			<path fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" d="M3 4.2h10M6.2 4.2V2.8h3.6v1.4M4.3 4.2l.5 9h6.4l.5-9M6.6 6.4v4.6M9.4 6.4v4.6" />
 		</svg>
 	);
 }

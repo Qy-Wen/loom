@@ -9,6 +9,7 @@ const idPattern = /^[a-z][a-z0-9-]{0,31}\.[a-z][a-z0-9-]{0,31}$/;
 const resourcePattern = /^(?:[a-z\d][a-z\d_.-]*\/)*[a-z\d][a-z\d_.-]*$/i;
 const base64Pattern = /^[a-z\d+/]*={0,2}$/i;
 const suffix = `.${EDITOR_EXTENSION_SUFFIX}`;
+const installedPackageLimit = EDITOR_PACKAGE_LIMIT + 128;
 
 export interface EditorPackage {
 	extension: EditorExtension;
@@ -24,9 +25,7 @@ function name(value: unknown): value is string {
 	return typeof value === "string" && value.length <= 100 && value.trim().length > 0;
 }
 
-export function parseEditorPackage(bytes: Buffer): EditorPackage {
-	if (bytes.length > EDITOR_PACKAGE_LIMIT) throw new Error("Editor package is too large");
-	const input = record(JSON.parse(bytes.toString("utf8")));
+function parseEditorPackage(input: Record<string, unknown> | undefined): EditorPackage {
 	const metadata = record(input?.manifest);
 	const labels = record(metadata?.name);
 	const resources = record(input?.files);
@@ -51,7 +50,7 @@ export function parseEditorPackage(bytes: Buffer): EditorPackage {
 		extension: {
 			id: metadata.id,
 			version: metadata.version,
-			revision: createHash("sha256").update(bytes).digest("hex"),
+			revision: createHash("sha256").update(JSON.stringify({ manifest: metadata, files: resources })).digest("hex"),
 			name: { en: labels.en, "zh-CN": labels["zh-CN"] },
 			extensions: [...new Set<string>(metadata.extensions)],
 			editable: metadata.editable,
@@ -60,37 +59,48 @@ export function parseEditorPackage(bytes: Buffer): EditorPackage {
 	};
 }
 
-async function readPackage(path: string): Promise<Buffer> {
+async function readPackage(path: string, limit: number) {
 	const stat = await lstat(path);
-	if (!stat.isFile() || stat.size > EDITOR_PACKAGE_LIMIT) throw new Error("Invalid editor package file");
-	return readFile(path);
+	if (!stat.isFile() || stat.size > limit) throw new Error("Invalid editor package file");
+	const bytes = await readFile(path);
+	if (bytes.length > limit) throw new Error("Editor package is too large");
+	return { input: record(JSON.parse(bytes.toString("utf8"))), modifiedAt: stat.mtimeMs };
 }
 
 export class EditorPackages {
+	private readonly directory: string;
 	private readonly packages = new Map<string, EditorPackage>();
 	private readonly mutations = new SerialQueue();
 	private loaded?: Promise<void>;
+	private installOrder = 0;
 
-	constructor(private readonly directory: string) {}
+	constructor(directory: string) {
+		this.directory = directory;
+	}
 
 	get(id: string): EditorPackage | undefined {
 		return this.packages.get(id);
 	}
 
+	/** Newest installations come first so a format always resolves to one editor. */
 	async list(): Promise<EditorExtension[]> {
 		await this.initialize();
-		return [...this.packages.values()].map(({ extension }) => extension)
-			.sort((left, right) => left.id.localeCompare(right.id));
+		return [...this.packages.values()].reverse().map(({ extension }) => extension);
 	}
 
 	install(path: string): Promise<EditorExtension> {
 		return this.mutations.run(async () => {
 			await this.initialize();
-			const bytes = await readPackage(path);
-			const installed = parseEditorPackage(bytes);
+			const { input } = await readPackage(path, EDITOR_PACKAGE_LIMIT);
+			const installed = parseEditorPackage(input);
 			const { extension } = installed;
+			const installOrder = this.installOrder + 1;
+			const contents = JSON.stringify({ installOrder, manifest: input?.manifest, files: input?.files });
+			if (Buffer.byteLength(contents) > installedPackageLimit) throw new Error("Editor package is too large");
 			await mkdir(this.directory, { recursive: true });
-			await atomicWrite(join(this.directory, extension.id + suffix), bytes);
+			await atomicWrite(join(this.directory, extension.id + suffix), contents);
+			this.installOrder = installOrder;
+			this.packages.delete(extension.id);
 			this.packages.set(extension.id, installed);
 			return extension;
 		});
@@ -118,13 +128,24 @@ export class EditorPackages {
 			if (error.code === "ENOENT") return [];
 			throw error;
 		});
+		const loaded: { installed: EditorPackage; order: number; modifiedAt: number }[] = [];
 		for (const entry of entries) {
 			const id = entry.slice(0, -suffix.length);
 			if (!entry.endsWith(suffix) || !idPattern.test(id)) continue;
 			try {
-				const installed = parseEditorPackage(await readPackage(join(this.directory, entry)));
-				if (installed.extension.id === id) this.packages.set(id, installed);
+				const { input, modifiedAt } = await readPackage(join(this.directory, entry), installedPackageLimit);
+				const installed = parseEditorPackage(input);
+				const value = input?.installOrder;
+				const order = typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : 0;
+				if (installed.extension.id === id) loaded.push({ installed, order, modifiedAt });
 			} catch { /* A damaged package must not hide the other installed editors. */ }
+		}
+		// Older installed packages have no recorded order. Their modification dates reflect installation.
+		loaded.sort((left, right) => left.order - right.order || left.modifiedAt - right.modifiedAt
+			|| left.installed.extension.id.localeCompare(right.installed.extension.id));
+		for (const { installed, order } of loaded) {
+			this.packages.set(installed.extension.id, installed);
+			this.installOrder = order;
 		}
 	}
 }
