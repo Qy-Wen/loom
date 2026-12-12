@@ -14,7 +14,7 @@ export type EditorToolbarCommand = (typeof EDITOR_TOOLBAR_COMMANDS)[number];
 
 export type EditorToolbarItem =
 	| { command: EditorToolbarCommand }
-	| { id: string; label: Record<AppLanguage, string>; disabled?: boolean; pressed?: boolean };
+	| { id: string; label: Record<AppLanguage, string>; icon?: string; disabled?: boolean; pressed?: boolean };
 
 export interface EditorExtension {
 	id: string;

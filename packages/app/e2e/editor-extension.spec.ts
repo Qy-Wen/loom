@@ -78,7 +78,9 @@ test("the most recently installed extension opens a format and removing it resto
 	await undoFilterTyping();
 	await expect(toolbar.getByRole("button")).toHaveCount(3);
 	await expect(toolbar.getByRole("button", { name: "Edit mode", exact: true })).toHaveCount(0);
-	await toolbar.getByRole("button", { name: "Edit CSV", exact: true }).click();
+	const edit = toolbar.getByRole("button", { name: "Edit CSV", exact: true });
+	await expect(edit).toHaveText("Edit CSV");
+	await edit.click();
 	await expect(input).toBeEditable();
 	await csvPage.locator("body").evaluate((body) => { delete body.dataset.undoPrevented; });
 	await input.click();

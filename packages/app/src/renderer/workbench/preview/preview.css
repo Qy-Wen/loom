@@ -884,7 +884,7 @@
 	flex-wrap: wrap;
 }
 
-.extension-editor > .document-toolbar > button:not(.preview-favorite-button, .preview-delete-button) {
+.extension-editor > .document-toolbar > .extension-toolbar-text-button {
 	width: auto;
 	padding-inline: var(--lm-space-2);
 	white-space: nowrap;
@@ -917,6 +917,7 @@
 	height: var(--lm-size-xs);
 }
 
+.extension-editor > .document-toolbar > .document-mode-toggle:hover:not(:disabled),
 .document-toolbar > button:hover:not(:disabled, .document-mode-toggle) {
 	background: var(--lm-surface-hover);
 }

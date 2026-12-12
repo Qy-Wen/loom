@@ -10,6 +10,11 @@ function validLabel(value: unknown): value is string {
 	return typeof value === "string" && value.length <= 80 && value.trim().length > 0;
 }
 
+function readIconPath(value: unknown): string | undefined {
+	if (typeof value === "string" && value.length <= 512
+		&& /^\s*[Mm]\s*[-+.\d][MmLlHhVvCcSsQqTtAaZzEe\d\s,.+-]*$/.test(value)) return value;
+}
+
 export function parseEditorToolbar(serialized: unknown): EditorToolbarItem[] | undefined {
 	if (typeof serialized !== "string" || serialized.length > 4096) return;
 	let value: unknown;
@@ -34,7 +39,7 @@ export function parseEditorToolbar(serialized: unknown): EditorToolbarItem[] | u
 			|| (disabled !== undefined && typeof disabled !== "boolean")
 			|| (pressed !== undefined && typeof pressed !== "boolean") || keys.has(id)) return;
 		keys.add(id);
-		items.push({ id, label: { en: label.en, "zh-CN": label["zh-CN"] }, disabled, pressed });
+		items.push({ id, label: { en: label.en, "zh-CN": label["zh-CN"] }, icon: readIconPath(item.icon), disabled, pressed });
 	}
 	return items;
 }

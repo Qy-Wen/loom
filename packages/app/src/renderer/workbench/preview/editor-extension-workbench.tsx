@@ -9,12 +9,17 @@ import { TEXT_FILE_EDIT_LIMIT_BYTES } from "../../../shared/text-file.ts";
 import { useLocale } from "../../locale.tsx";
 import { useTextDocument, type WorkbenchDocuments } from "../documents.ts";
 import { DeleteButton } from "./delete-button.tsx";
+import { DocumentModeButton } from "./document-mode-button.tsx";
 import { parseEditorToolbar } from "./editor-toolbar.ts";
 import { FavoriteButton } from "./favorite-button.tsx";
 import type { TextFileSave } from "./text-file-save.ts";
 
 const emptyToolbar: EditorToolbarItem[] = [];
 type HistoryCommand = "undo" | "redo";
+const historyIcons: Record<HistoryCommand, string> = {
+	undo: "M5 3 2 6l3 3M2 6h7a4 4 0 0 1 0 8H7",
+	redo: "m11 3 3 3-3 3m3-3H7a4 4 0 0 0 0 8h2",
+};
 
 class EditorDraft {
 	readonly undo: string[] = [];
@@ -181,28 +186,38 @@ export function EditorExtensionWorkbench({ asset, extension, documents, favorite
 	const labels = t.editorExtensions;
 	const readFailed = !!failure || operationFailed;
 	const buttons = toolbar.map((item) => {
-		if ("id" in item) return <button key={`custom:${item.id}`} type="button" disabled={item.disabled} aria-pressed={item.pressed}
-			onClick={() => { void guest.current?.send(EDITOR_TOOLBAR_ACTION_CHANNEL, item.id).catch(() => undefined); }}>
-			{item.label[language]}
-		</button>;
+		if ("id" in item) {
+			const label = item.label[language];
+			return <button key={`custom:${item.id}`} type="button" disabled={item.disabled} aria-pressed={item.pressed}
+				className={item.icon ? undefined : "extension-toolbar-text-button"} aria-label={item.icon ? label : undefined}
+				data-tooltip={item.icon ? label : undefined}
+				onClick={() => { void guest.current?.send(EDITOR_TOOLBAR_ACTION_CHANNEL, item.id).catch(() => undefined); }}>
+				{item.icon ? <svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d={item.icon} /></svg> : label}
+			</button>;
+		}
 		if (item.command === "favorite") return <FavoriteButton key="favorite" favorite={favorite} onToggle={onToggleFavorite} />;
 		if (item.command === "delete") return onDelete ? <DeleteButton key="delete" onDelete={onDelete} /> : null;
 		if (!extension.editable) return null;
 		switch (item.command) {
 			case "editMode":
-				return <button key={item.command} type="button" aria-pressed={editing}
-					disabled={!draft || !canShow || readFailed || guestFailed} onClick={() => setEditing(!editing)}>
-					{editing ? t.preview.previewMode : t.preview.editMode}
-				</button>;
+				return <DocumentModeButton key={item.command} previewing={!editing}
+					label={editing ? t.preview.previewMode : t.preview.editMode}
+					disabled={!draft || !canShow || readFailed || guestFailed} onToggle={() => setEditing(!editing)} />;
 			case "undo":
 			case "redo": {
 				const command = item.command;
 				return <button key={command} type="button" disabled={!canUseHistory(command)}
-					onClick={() => run(command)}>{labels[command]}</button>;
+					aria-label={labels[command]} data-tooltip={labels[command]} onClick={() => run(command)}>
+					<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.2"
+						strokeLinecap="round" strokeLinejoin="round"><path d={historyIcons[command]} /></svg>
+				</button>;
 			}
 			case "save":
 				return <button key={item.command} type="button" disabled={!save?.dirty || save.state === "saving" || save.state === "conflict"}
-					onClick={() => run("save")}>{t.common.save}</button>;
+					aria-label={t.common.save} data-tooltip={t.common.save} onClick={() => run("save")}>
+					<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.2"
+						strokeLinecap="round" strokeLinejoin="round"><path d="M3 2.5h8.5L13.5 4.5v9H2.5v-11H3ZM5 2.5v4h6v-4M5 13.5v-5h6v5" /></svg>
+				</button>;
 		}
 	}).filter(Boolean);
 	function reload(): void {
