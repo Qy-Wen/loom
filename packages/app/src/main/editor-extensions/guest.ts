@@ -7,7 +7,8 @@ import type { EditorPackages } from "./packages.ts";
 
 const policy = [
 	"sandbox allow-scripts allow-same-origin", "default-src 'none'",
-	"script-src 'self'", "style-src 'self' 'unsafe-inline'", "font-src 'self'",
+	// SpessaSynth compiles its SF3 decoder as WebAssembly in the audio worklet.
+	"script-src 'self' 'wasm-unsafe-eval'", "style-src 'self' 'unsafe-inline'", "font-src 'self'",
 	"img-src 'self' data:", "media-src 'self'", "connect-src 'self'", "worker-src 'self'",
 	"base-uri 'none'", "form-action 'none'",
 ].join("; ");
