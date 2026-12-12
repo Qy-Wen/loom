@@ -1,6 +1,7 @@
 import type { CloudBackupView, CloudConfigDraft, CloudJob, CloudProviderId, CloudPullChoice } from "./cloud-backup.ts";
 import type { CanvasDocument, CanvasSnapshot } from "./canvas.ts";
 import type { OpenTextDocument, TextFileSaveResult, TextFileSnapshot } from "./text-file.ts";
+import type { EditorExtension, EditorExtensionInstall } from "./editor-extension.ts";
 import type { ChatSettingsPatch } from "./chat-settings.ts";
 import type { ComposerReference } from "@loom/agent";
 import type { McpServiceSettings, McpServiceView } from "./mcp-service.ts";
@@ -196,6 +197,9 @@ export const IPC = {
 	readTextDocument: "loom:readTextDocument",
 	saveTextDocument: "loom:saveTextDocument",
 	closeTextDocument: "loom:closeTextDocument",
+	listEditorExtensions: "loom:listEditorExtensions",
+	installEditorExtension: "loom:installEditorExtension",
+	removeEditorExtension: "loom:removeEditorExtension",
 	canvasDirtyChanged: "loom:canvasDirtyChanged",
 	flushCanvasBeforeClose: "loom:flushCanvasBeforeClose",
 	canvasCloseReady: "loom:canvasCloseReady",
@@ -358,6 +362,9 @@ export interface LoomApi {
 	readTextDocument: (handle: string) => Promise<TextFileSnapshot>;
 	saveTextDocument: (handle: string, text: string, revision: string) => Promise<TextFileSaveResult>;
 	closeTextDocument: (handle: string) => Promise<void>;
+	listEditorExtensions: () => Promise<EditorExtension[]>;
+	installEditorExtension: () => Promise<EditorExtensionInstall>;
+	removeEditorExtension: (extensionId: string) => Promise<void>;
 	setCanvasDirty: (dirty: boolean) => void;
 	onFlushCanvasBeforeClose: (flush: () => Promise<boolean>) => () => void;
 	renameFolder: (relativePath: string, name: string) => Promise<string>;

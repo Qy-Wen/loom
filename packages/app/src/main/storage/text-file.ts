@@ -13,7 +13,8 @@ import { SerialQueue } from "./serial-queue.ts";
 
 type TextFileLibrary = Pick<LocalCore, "getLibraryRoot" | "getAsset">;
 const supports = { Markdown: isMarkdownFile, HTML: isHtmlFile, Text: isPlainTextFile };
-type TextFileFormat = keyof typeof supports;
+type TextFileFormat = keyof typeof supports | "Editor";
+type FileSelector = (path: string) => boolean;
 
 /** How a file writes its text, so a save can put back exactly what the editor did not touch. */
 interface Layout {
@@ -45,18 +46,18 @@ export class TextFileStore {
 		this.format = format;
 	}
 
-	async read(assetId: string, maxBytes?: number): Promise<TextFileSnapshot> {
-		return (await this.load(await this.filePath(assetId), maxBytes)).snapshot;
+	async read(assetId: string, maxBytes?: number, select?: FileSelector): Promise<TextFileSnapshot> {
+		return (await this.load(await this.filePath(assetId, select), maxBytes)).snapshot;
 	}
 
-	async save(assetId: string, text: unknown, expectedRevision: unknown): Promise<TextFileSaveResult> {
+	async save(assetId: string, text: unknown, expectedRevision: unknown, select?: FileSelector): Promise<TextFileSaveResult> {
 		if (typeof text !== "string") throw new Error(`Invalid ${this.format} text`);
-		if (this.format === "Text" && text.includes("\0")) throw new Error("Text source cannot contain NUL characters");
+		if ((this.format === "Text" || this.format === "Editor") && text.includes("\0")) throw new Error("Text source cannot contain NUL characters");
 		if (typeof expectedRevision !== "string" || !/^[\da-f]{64}$/.test(expectedRevision)) throw new Error(`Invalid ${this.format} revision`);
 		const root = this.library.getLibraryRoot();
 		return this.writes.run(async () => {
 			if (this.library.getLibraryRoot() !== root) throw new Error(`The ${this.format} library changed`);
-			const path = await this.filePath(assetId);
+			const path = await this.filePath(assetId, select);
 			const current = await this.load(path);
 			if (current.snapshot.revision !== expectedRevision) return { status: "conflict" };
 			if (current.before.size > BigInt(TEXT_FILE_EDIT_LIMIT_BYTES)) throw new Error(`${this.format} file exceeds 10 MiB and is read-only`);
@@ -90,7 +91,7 @@ export class TextFileStore {
 		const bytes = await readFile(path);
 		if (maxBytes !== undefined && bytes.byteLength > maxBytes) throw new Error(`${this.format} file exceeds the preview size limit`);
 		if (this.format === "HTML" && !isUtf8(bytes)) throw new Error("HTML source must be encoded as UTF-8 to edit it");
-		if (this.format === "Text" && (!isUtf8(bytes) || bytes.includes(0))) throw new Error("Text source must contain UTF-8 text to edit it");
+		if ((this.format === "Text" || this.format === "Editor") && (!isUtf8(bytes) || bytes.includes(0))) throw new Error("Text source must contain UTF-8 text to edit it");
 		const raw = bytes.toString("utf8");
 		const bom = raw.charCodeAt(0) === 0xfeff;
 		const body = bom ? raw.slice(1) : raw;
@@ -100,9 +101,10 @@ export class TextFileStore {
 		return { snapshot: { text: body.replace(/\r\n?/g, "\n"), revision: revisionOf(bytes), byteLength: bytes.byteLength }, layout, before };
 	}
 
-	private async filePath(assetId: string): Promise<string> {
+	private async filePath(assetId: string, select?: FileSelector): Promise<string> {
 		const asset = typeof assetId === "string" ? await this.library.getAsset(assetId) : undefined;
-		if (!asset || !isCanvasLibraryPath(asset.relativePath) || !supports[this.format](asset.relativePath)) throw new Error(`${this.format} file not found`);
+		const accepts = this.format === "Editor" ? select : supports[this.format];
+		if (!asset || !isCanvasLibraryPath(asset.relativePath) || !accepts?.(asset.relativePath)) throw new Error(`${this.format} file not found`);
 		const root = await realpath(this.library.getLibraryRoot());
 		const requested = new LibraryPaths(root).toAbsolutePath(asset.relativePath);
 		const directory = await realpath(dirname(requested));

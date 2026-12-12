@@ -30,9 +30,9 @@ export class TextFileSave implements PendingSave {
 	private running: Promise<void> | undefined;
 	private readonly listeners = new Set<() => void>();
 	private readonly files: TextFiles;
-	private readonly delay: number;
+	private readonly delay: number | null;
 
-	constructor(assetId: string, snapshot: TextFileSnapshot, files: TextFiles, delay = SAVE_DELAY) {
+	constructor(assetId: string, snapshot: TextFileSnapshot, files: TextFiles, delay: number | null = SAVE_DELAY) {
 		this.assetId = assetId;
 		this.text = this.saved = snapshot.text;
 		this.revision = snapshot.revision;
@@ -52,7 +52,7 @@ export class TextFileSave implements PendingSave {
 	}
 
 	/** The editor's text changed. A save follows once typing pauses. */
-	edit(text: string): void {
+	edit(text: string, { autosave = true } = {}): void {
 		if (text === this.text) return;
 		this.text = text;
 		if (!this.dirty) {
@@ -69,7 +69,7 @@ export class TextFileSave implements PendingSave {
 		}
 		this.setState(this.running ? "saving" : "dirty");
 		clearTimeout(this.timer);
-		this.timer = setTimeout(() => { void this.flush().catch(() => undefined); }, this.delay);
+		if (autosave && this.delay !== null) this.timer = setTimeout(() => { void this.flush().catch(() => undefined); }, this.delay);
 	}
 
 	/** Write what is pending now. Rejects when the file changed on disk or could not be written. */

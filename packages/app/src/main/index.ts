@@ -103,8 +103,12 @@ import { createChatStorage, electronSecretCipher } from "./models/chat-storage.t
 import { DeviceIdStore } from "./models/device-id-store.ts";
 import { setStorageRecoveryLogger } from "./storage/file.ts";
 import { guardWindow, watchRenderer } from "./desktop/window-guard.ts";
-import { allowHtmlPreview, guardHtmlPreview } from "./desktop/html-preview.ts";
+import { allowHtmlPreview, guardPreviewGuest } from "./desktop/html-preview.ts";
 import { HTML_PREVIEW_SCHEME } from "../shared/html-preview.ts";
+import { EDITOR_EXTENSION_SCHEME } from "../shared/editor-extension.ts";
+import { allowEditorExtension } from "./editor-extensions/guest.ts";
+import { registerEditorExtensionIpc } from "./editor-extensions/ipc.ts";
+import { EditorPackages } from "./editor-extensions/packages.ts";
 import { TEXT_FILE_EDIT_LIMIT_BYTES } from "../shared/text-file.ts";
 import { ChatModelService } from "./models/chat-model-service.ts";
 import { applyChatSettingsPatch, parseChatSettingsPatch, publicChatSettings } from "./tools/chat-settings-tools.ts";
@@ -263,6 +267,7 @@ protocol.registerSchemesAsPrivileged([
 		privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true },
 	},
 	{ scheme: HTML_PREVIEW_SCHEME, privileges: { standard: true, secure: true } },
+	{ scheme: EDITOR_EXTENSION_SCHEME, privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true } },
 ]);
 
 const localCore = new LocalCore();
@@ -270,6 +275,10 @@ const canvasStore = new CanvasStore(localCore);
 const markdownStore = new TextFileStore(localCore, "Markdown");
 const htmlStore = new TextFileStore(localCore, "HTML");
 const workbenchContents = new WeakSet<Electron.WebContents>();
+const editorPackages = new EditorPackages(join(loomConfigDir(process.env.LOOM_E2E === "1", app.getPath("userData")), "editor-extensions"));
+const allowEditorGuest = allowEditorExtension(editorPackages);
+const allowHtmlGuest = allowHtmlPreview((id) => localCore.runLibraryTask(async () =>
+	(await htmlStore.read(id, TEXT_FILE_EDIT_LIMIT_BYTES)).text));
 const toolCatalog = createAppToolCatalog(localCore, {
 	assets: {
 		embedAsset: embedAssetWithSettings,
@@ -472,11 +481,10 @@ function createWindow(): void {
 			? { devOrigin: process.env.ELECTRON_RENDERER_URL }
 			: { rendererDir: pathToFileURL(join(import.meta.dirname, "../renderer") + sep).href },
 		openExternal: (url) => shell.openExternal(url),
-		allowWebview: allowHtmlPreview((id) => localCore.runLibraryTask(async () =>
-			(await htmlStore.read(id, TEXT_FILE_EDIT_LIMIT_BYTES)).text)),
+		allowWebview: (preferences, params) => allowHtmlGuest(preferences, params) || allowEditorGuest(preferences, params),
 		onBlocked: (reason, url) => appLog(`${reason}: ${url.slice(0, 200)}`),
 	});
-	win.webContents.on("did-attach-webview", (_event, contents) => guardHtmlPreview(contents));
+	win.webContents.on("did-attach-webview", (_event, contents) => guardPreviewGuest(contents));
 	watchRenderer(win, appLog);
 	saveCanvasBeforeWindowClose(win);
 
@@ -656,7 +664,8 @@ async function pasteWithConflicts(event: IpcMainInvokeEvent, absolutePaths: stri
 }
 
 function registerIpc(): void {
-	registerTextDocumentIpc(localCore, { markdown: markdownStore, html: htmlStore }, workbenchContents);
+	registerEditorExtensionIpc(editorPackages);
+	registerTextDocumentIpc(localCore, editorPackages, { markdown: markdownStore, html: htmlStore }, workbenchContents);
 	ipcMain.handle(IPC.getAgentEndpoint, (): AgentEndpoint => {
 		if (!agentServer) throw new Error("Agent server not started");
 		return agentServer.endpoint;

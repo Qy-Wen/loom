@@ -9,7 +9,7 @@ import { Annotation, EditorState, Transaction, type Extension } from "@codemirro
 import { drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type { Asset } from "@loom/core";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { TEXT_FILE_EDIT_LIMIT_BYTES } from "../../../shared/text-file.ts";
 import { assetPreviewUrl, extensionOf } from "../../assets/asset-utils.ts";
 import { useLocale } from "../../locale.tsx";
@@ -49,10 +49,11 @@ function flush(save: TextFileSave): void {
 	void save.flush().catch(() => undefined);
 }
 
-export function TextWorkbench({ asset, html: renderHtml, documents, favorite, onToggleFavorite, documentPositions }: {
+export function TextWorkbench({ asset, html: renderHtml, documents, viewPicker, favorite, onToggleFavorite, documentPositions }: {
 	asset: Asset;
 	html: boolean;
 	documents: WorkbenchDocuments;
+	viewPicker: ReactNode;
 	favorite: boolean;
 	onToggleFavorite: () => void;
 	documentPositions?: DocumentTabPositions;
@@ -187,6 +188,7 @@ export function TextWorkbench({ asset, html: renderHtml, documents, favorite, on
 		<div className="text-workbench">
 			<div className="document-toolbar" role="toolbar" aria-label={renderHtml ? t.preview.htmlView : t.preview.textView}>
 				<FavoriteButton favorite={favorite} onToggle={onToggleFavorite} />
+				{viewPicker}
 				<DocumentModeButton previewing={!editing} label={editing ? t.preview.previewMode : t.preview.editMode}
 					disabled={switching || (!editing && readOnly)} onToggle={() => {
 						if (editing) void showPreview();

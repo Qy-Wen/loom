@@ -867,12 +867,41 @@
 	color: var(--lm-text-danger);
 }
 
+.extension-editor,
+.extension-editor-guest {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-width: 0;
+	min-height: 0;
+}
+
+.extension-editor-guest > webview {
+	flex: 1;
+}
+
+.extension-editor > .document-toolbar > button {
+	width: auto;
+	padding-inline: var(--lm-space-2);
+	white-space: nowrap;
+}
+
 .document-toolbar {
 	display: flex;
 	flex: 0 0 auto;
 	align-items: flex-start;
 	gap: var(--lm-space-2);
 	padding: var(--lm-space-2) var(--lm-space-5);
+}
+
+.document-view-picker {
+	max-width: min(45vw, 14rem);
+	height: var(--lm-size-lg);
+	border: 1px solid var(--lm-border-default);
+	border-radius: var(--lm-radius-sm);
+	background: var(--lm-surface-hover);
+	color: var(--lm-text-secondary);
+	font: inherit;
 }
 
 .document-toolbar > button {

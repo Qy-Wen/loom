@@ -13,11 +13,12 @@ import { SettingsMcp } from "./settings-mcp.tsx";
 import { SettingsSkills } from "./settings-skills.tsx";
 import { SettingsAccess } from "./settings-access.tsx";
 import { SettingsCloud } from "./settings-cloud.tsx";
+import { SettingsEditors } from "./settings-editors.tsx";
 import { SettingsModelsPane } from "./settings-models.tsx";
 import { SettingsSaveQueue } from "./settings-save-queue.ts";
 
-type SettingsTab = "general" | "models" | "cloud" | "agent" | "mcp" | "skills" | "access";
-const TAB_IDS: SettingsTab[] = ["general", "models", "cloud", "agent", "mcp", "skills", "access"];
+type SettingsTab = "general" | "models" | "cloud" | "agent" | "mcp" | "skills" | "access" | "editors";
+const TAB_IDS: SettingsTab[] = ["general", "models", "cloud", "agent", "mcp", "skills", "access", "editors"];
 
 export function SettingsPage({ onClose }: { onClose: () => void }): React.JSX.Element {
 	const { t, commitLanguage } = useLocale();
@@ -276,6 +277,7 @@ export function SettingsPage({ onClose }: { onClose: () => void }): React.JSX.El
 							<div className="settings-pane">
 								{tab === "access" && <SettingsAccess />}
 								{tab === "cloud" && <SettingsCloud />}
+								{tab === "editors" && <SettingsEditors />}
 								{tab === "general" && (general ? <SettingsGeneral value={general} onChange={patchGeneral} /> : <div className="empty">{t.common.loading}</div>)}
 								{tab === "models" && <SettingsModelsPane draft={draft} onChange={patchModel} onCommit={commitModel} />}
 								{tab === "mcp" && (mcp ? <SettingsMcp view={mcp} onChange={patchMcp} onStatus={patchMcpStatus} onSave={commitMcp} onRemove={removeMcp} /> : <div className="empty">{t.common.loading}</div>)}

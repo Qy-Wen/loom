@@ -1,9 +1,8 @@
 import { lazy, Suspense, useEffect, useState, type ReactNode } from "react";
 import type { Asset } from "@loom/core";
 import type { TextSelectionAttachment } from "@loom/agent";
-import { isHtmlFile, isPlainTextFile } from "../../../shared/text-file.ts";
-import { isMarkdownFile } from "../../../shared/markdown-file.ts";
 import { useLocale } from "../../locale.tsx";
+import { useEditorExtensions } from "../../editor-extensions.ts";
 import { assetPreviewUrl, extensionOf } from "../../assets/asset-utils.ts";
 import { isGradeableImage, isGradeableVideo } from "@loom/core/grade";
 import type { RegisterMarkdownHistory } from "../asset-history.ts";
@@ -11,10 +10,13 @@ import type { WorkbenchDocuments } from "../documents.ts";
 import type { DocumentTabPositions } from "./document-tab-position.ts";
 import { FavoriteButton } from "./favorite-button.tsx";
 import { MediaFullscreenButton, MediaViewport } from "./media-viewport.tsx";
+import { resolveDocumentViews } from "./document-views.ts";
 
 const GradeView = lazy(() => import("./grade-view.tsx").then(({ GradeView }) => ({ default: GradeView })));
 const MarkdownEditor = lazy(() => import("./markdown-editor.tsx").then(({ MarkdownEditor }) => ({ default: MarkdownEditor })));
 const TextWorkbench = lazy(() => import("./text-workbench.tsx").then(({ TextWorkbench }) => ({ default: TextWorkbench })));
+const EditorExtensionWorkbench = lazy(() => import("./editor-extension-workbench.tsx").then(({ EditorExtensionWorkbench }) =>
+	({ default: EditorExtensionWorkbench })));
 
 function PreviewFallback({ asset, message, actions = null }: { asset: Asset; message: string; actions?: ReactNode }): React.JSX.Element {
 	return (
@@ -85,8 +87,10 @@ export function AssetPreview({
 	grading?: boolean;
 	actions?: ReactNode;
 }): React.JSX.Element {
-	const { t } = useLocale();
+	const { t, language } = useLocale();
 	const [failed, setFailed] = useState(false);
+	const [preference, setPreference] = useState<string>();
+	const { extensions } = useEditorExtensions();
 	const url = assetPreviewUrl(asset);
 	const extension = extensionOf(asset.filename);
 
@@ -135,25 +139,44 @@ export function AssetPreview({
 	if (extension === ".pdf") {
 		return <iframe className="pdf-preview" src={url} title={t.preview.title(asset.filename)} />;
 	}
-	if (isMarkdownFile(asset.filename)) {
-		return (
-			<Suspense fallback={<div className="preview-loading" role="status">{t.preview.loadingText}</div>}>
-				<MarkdownEditor key={asset.assetId} asset={asset} assets={assets} documents={documents} favorite={favorite} onToggleFavorite={onToggleFavorite}
-					onOpenAsset={onOpenAsset} onAddToChat={onAddToChat} registerMarkdown={registerMarkdown}
-					documentPositions={documentPositions} outlineHost={outlineHost} />
-			</Suspense>
-		);
-	}
-	const html = isHtmlFile(asset.filename);
-	if (html || isPlainTextFile(asset.filename)) {
+	const { views, active } = resolveDocumentViews(asset.filename, extensions, preference);
+	const switchView = views.length > 1 && (
+		<select className="document-view-picker" aria-label={t.preview.openWith} value={active?.id ?? ""}
+			onChange={(event) => setPreference(event.currentTarget.value)}>
+			{!active && <option disabled value="">{t.preview.openWith}</option>}
+			{views.map((view) => <option value={view.id} key={view.id}>
+				{view.kind === "extension" ? view.extension.name[language] : {
+					markdown: t.preview.markdownView, html: t.preview.htmlView, text: t.preview.textView,
+				}[view.id]}
+			</option>)}
+		</select>
+	);
+	if (!active) return <PreviewFallback asset={asset} message={views.length ? t.preview.chooseView : t.preview.unavailable}
+		actions={<>{switchView}{actions}</>} />;
+	if (active.kind === "extension") {
+		const { extension: editor } = active;
 		return (
 			<Suspense fallback={<div className="preview-loading" role="status">{t.common.loading}</div>}>
-				<TextWorkbench key={`${html}:${asset.assetId}`} asset={asset} html={html} documents={documents} favorite={favorite}
-					onToggleFavorite={onToggleFavorite} documentPositions={documentPositions} />
+				<EditorExtensionWorkbench key={editor.revision} asset={asset} extension={editor} documents={documents}
+					actions={<>{actions}{switchView}</>} />
 			</Suspense>
 		);
 	}
-	return <PreviewFallback asset={asset} message={t.preview.unavailable} actions={actions} />;
+	if (active.id === "markdown") {
+		return (
+			<Suspense fallback={<div className="preview-loading" role="status">{t.preview.loadingText}</div>}>
+				<MarkdownEditor asset={asset} assets={assets} documents={documents} viewPicker={switchView}
+					favorite={favorite} onToggleFavorite={onToggleFavorite} onOpenAsset={onOpenAsset} onAddToChat={onAddToChat}
+					registerMarkdown={registerMarkdown} documentPositions={documentPositions} outlineHost={outlineHost} />
+			</Suspense>
+		);
+	}
+	return (
+		<Suspense fallback={<div className="preview-loading" role="status">{t.common.loading}</div>}>
+			<TextWorkbench key={active.id} asset={asset} html={active.id === "html"} documents={documents} viewPicker={switchView}
+				favorite={favorite} onToggleFavorite={onToggleFavorite} documentPositions={documentPositions} />
+		</Suspense>
+	);
 }
 
 /** Icon actions under the preview. Grade is a mode for stills and video, not the default view. */

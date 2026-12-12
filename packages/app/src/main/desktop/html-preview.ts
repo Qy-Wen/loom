@@ -67,7 +67,7 @@ export function allowHtmlPreview(readHtml: (assetId: string) => Promise<string>)
 	};
 }
 
-export function guardHtmlPreview(contents: WebContents): void {
+export function guardPreviewGuest(contents: WebContents): void {
 	contents.setWebRTCIPHandlingPolicy("disable_non_proxied_udp");
 	contents.setWindowOpenHandler(() => ({ action: "deny" }));
 	contents.on("will-frame-navigate", (event) => event.preventDefault());

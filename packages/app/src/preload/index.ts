@@ -49,6 +49,9 @@ const api: LoomApi = {
 	readTextDocument: (handle) => ipcRenderer.invoke(IPC.readTextDocument, handle),
 	saveTextDocument: (handle, text, revision) => ipcRenderer.invoke(IPC.saveTextDocument, handle, text, revision),
 	closeTextDocument: (handle) => ipcRenderer.invoke(IPC.closeTextDocument, handle),
+	listEditorExtensions: () => ipcRenderer.invoke(IPC.listEditorExtensions),
+	installEditorExtension: () => ipcRenderer.invoke(IPC.installEditorExtension),
+	removeEditorExtension: (extensionId) => ipcRenderer.invoke(IPC.removeEditorExtension, extensionId),
 	setCanvasDirty: (dirty) => ipcRenderer.send(IPC.canvasDirtyChanged, dirty),
 	onFlushCanvasBeforeClose: (flush) => {
 		const handler = () => { void flush().then((ok) => ipcRenderer.send(IPC.canvasCloseReady, ok), () => ipcRenderer.send(IPC.canvasCloseReady, false)); };

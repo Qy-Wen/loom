@@ -125,6 +125,21 @@
 	font-weight: var(--lm-weight-semibold);
 }
 
+.settings-editor-extensions {
+	display: grid;
+	gap: var(--lm-space-3);
+	margin: var(--lm-space-3) 0 0;
+	padding: 0;
+	list-style: none;
+}
+
+.settings-editor-extensions > li {
+	display: flex;
+	justify-content: space-between;
+	align-items: center;
+	gap: var(--lm-space-3);
+}
+
 .settings-lead {
 	margin: var(--lm-space-4) 0 14px;
 	color: var(--lm-text-secondary);
