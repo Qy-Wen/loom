@@ -6,7 +6,7 @@ export const EDITOR_DOCUMENT_CHANNEL = "loom-editor:document";
 export const EDITOR_HISTORY_CHANNEL = "loom-editor:history";
 export const EDITOR_ACTION_CHANNEL = "loom-editor:action";
 export const EDITOR_TOOLBAR_ACTION_CHANNEL = "loom-editor:toolbar-action";
-export const EDITOR_PACKAGE_LIMIT = 12 * 1024 * 1024;
+export const EDITOR_PACKAGE_LIMIT = 100 * 1024 * 1024;
 export const EDITOR_API_VERSION = 2;
 
 export const EDITOR_TOOLBAR_COMMANDS = ["favorite", "delete", "editMode", "undo", "redo", "save"] as const;
