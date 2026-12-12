@@ -6,9 +6,10 @@ import { FindBar } from "./find-bar.tsx";
 
 const previewLimit = 2 * 1024 * 1024;
 
-export function TextPreview({ asset, url, position }: {
+export function TextPreview({ asset, url, draft, position }: {
 	asset: Asset;
 	url: string;
+	draft?: string;
 	position: TextTabPosition;
 }): React.JSX.Element {
 	const { t } = useLocale();
@@ -47,17 +48,18 @@ export function TextPreview({ asset, url, position }: {
 		return () => controller.abort();
 	}, [t.preview.tooLarge, tooLarge, url]);
 
-	if (tooLarge || failure) return (
+	const text = draft ?? content;
+	if (draft === undefined && (tooLarge || failure)) return (
 		<div className="preview-placeholder" role={failure ? "alert" : "status"}>
 			<strong>{asset.filename}</strong>
 			<span>{tooLarge ? t.preview.tooLarge : failure}</span>
 		</div>
 	);
-	if (content === null) return <div className="preview-loading" role="status">{t.preview.loadingText}</div>;
+	if (text === null) return <div className="preview-loading" role="status">{t.preview.loadingText}</div>;
 	return (
 		<>
-			<FindBar rootRef={contentRef} assetId={assetId} documentKey={content} />
-			<pre className="text-preview" ref={mountContent}>{content}</pre>
+			<FindBar rootRef={contentRef} assetId={assetId} documentKey={text} />
+			<pre className="text-preview" ref={mountContent}>{text}</pre>
 		</>
 	);
 }

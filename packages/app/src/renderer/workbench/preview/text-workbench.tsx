@@ -19,18 +19,9 @@ import { captureEditorLocation, restoreEditorLocation } from "./editor-location.
 import { FavoriteButton } from "./favorite-button.tsx";
 import { HtmlPagePreview } from "./html-page-preview.tsx";
 import { formatJson, unescapeJson, type JsonFormatResult } from "./json-format.ts";
-import { TextFileSave, type TextFiles } from "./text-file-save.ts";
+import type { TextFileSave } from "./text-file-save.ts";
 import { TextPreview } from "./text-preview.tsx";
-
-const htmlFiles: TextFiles = {
-	read: (id) => window.loom.readHtml(id),
-	save: (id, text, revision) => window.loom.saveHtml(id, text, revision),
-};
-const textFiles: TextFiles = {
-	read: (id) => window.loom.readTextFile(id),
-	save: (id, text, revision) => window.loom.saveTextFile(id, text, revision),
-};
-const sessions = new Map<string, TextFileSave>();
+import { useTextDocument, type WorkbenchDocuments } from "../documents.ts";
 const replaceSource = Annotation.define<boolean>();
 
 const highlight = HighlightStyle.define([
@@ -58,29 +49,27 @@ function flush(save: TextFileSave): void {
 	void save.flush().catch(() => undefined);
 }
 
-export function TextWorkbench({ asset, html: renderHtml, favorite, onToggleFavorite, documentPositions }: {
+export function TextWorkbench({ asset, html: renderHtml, documents, favorite, onToggleFavorite, documentPositions }: {
 	asset: Asset;
 	html: boolean;
+	documents: WorkbenchDocuments;
 	favorite: boolean;
 	onToggleFavorite: () => void;
 	documentPositions?: DocumentTabPositions;
 }): React.JSX.Element {
 	const { t } = useLocale();
-	const { assetId, filename, modifiedAt, size } = asset;
-	const files = renderHtml ? htmlFiles : textFiles;
-	const sessionKey = `${renderHtml ? "html" : "text"}:${assetId}`;
+	const { assetId, filename, size } = asset;
 	const [position] = useState<TextTabPosition>(() => {
 		const saved = documentPositions?.get(assetId);
 		return saved?.kind === "text" ? saved : { kind: "text", editing: false };
 	});
-	const [save, setSave] = useState<TextFileSave | null>(() => sessions.get(sessionKey) ?? null);
-	const readOnly = Math.max(save?.byteLength ?? 0, save?.dirty ? 0 : size) > TEXT_FILE_EDIT_LIMIT_BYTES;
-	const [editing, setEditing] = useState(position.editing && !readOnly);
+	const [editing, setEditing] = useState(() => size <= TEXT_FILE_EDIT_LIMIT_BYTES &&
+		(position.editing || (renderHtml && !!documents.get(assetId)?.dirty)));
 	const [switching, setSwitching] = useState(false);
-	const [error, setError] = useState<string | null>(null);
 	const [formatError, setFormatError] = useState<string | null>(null);
 	const [loadAttempt, retryLoad] = useState(0);
-	const [, renderSaveState] = useState(0);
+	const { save, failure } = useTextDocument(documents, asset, editing, loadAttempt);
+	const readOnly = Math.max(save?.byteLength ?? 0, save?.dirty ? 0 : size) > TEXT_FILE_EDIT_LIMIT_BYTES;
 	const hostRef = useRef<HTMLDivElement>(null);
 	const viewRef = useRef<EditorView | null>(null);
 	const focusOnEdit = useRef(false);
@@ -94,41 +83,6 @@ export function TextWorkbench({ asset, html: renderHtml, favorite, onToggleFavor
 			if (editing && view?.dom.isConnected && !hostRef.current?.hidden) position.editor = captureEditorLocation(view);
 		};
 	}, [assetId, documentPositions, editing, position]);
-
-	useEffect(() => {
-		if (!editing || save) return;
-		let cancelled = false;
-		setError(null);
-		void files.read(assetId).then((snapshot) => {
-			if (cancelled) return;
-			const session = sessions.get(sessionKey) ?? new TextFileSave(assetId, snapshot, files);
-			sessions.set(sessionKey, session);
-			setSave(session);
-		}).catch((cause: unknown) => {
-			if (!cancelled) setError(cause instanceof Error ? cause.message : String(cause));
-		});
-		return () => { cancelled = true; };
-	}, [assetId, editing, files, loadAttempt, save, sessionKey]);
-
-	useEffect(() => {
-		if (!save) return;
-		const unsubscribe = save.subscribe(() => renderSaveState((version) => version + 1));
-		return () => {
-			unsubscribe();
-			void save.flush().catch(() => undefined).finally(() => {
-				if (!save.dirty && save.state !== "conflict" && sessions.get(sessionKey) === save) sessions.delete(sessionKey);
-			});
-		};
-	}, [save, sessionKey]);
-
-	useEffect(() => {
-		if (!save) return;
-		let cancelled = false;
-		void files.read(assetId).then((snapshot) => {
-			if (!cancelled) save.external(snapshot);
-		}).catch(() => undefined);
-		return () => { cancelled = true; };
-	}, [assetId, files, modifiedAt, save, size]);
 
 	const editorLabel = t.preview.editorLabel(filename);
 	const extension = extensionOf(filename);
@@ -259,10 +213,10 @@ export function TextWorkbench({ asset, html: renderHtml, favorite, onToggleFavor
 			</div>
 			{readOnly && <div className="markdown-mode-notice" role="note">{t.preview.editorReadOnly}</div>}
 			{!editing && (renderHtml ? <HtmlPagePreview src={url.href} title={title} readOnly={readOnly} />
-				: <TextPreview asset={asset} url={url.href} position={position} />)}
+				: <TextPreview asset={asset} url={url.href} draft={save?.dirty ? save.text : undefined} position={position} />)}
 			<div className="source-editor" ref={hostRef} hidden={!editing || !save || readOnly} />
-			{editing && !save && (error
-				? <div className="markdown-editor-status" role="alert"><span className="markdown-editor-problem">{error}</span><button type="button" onClick={() => retryLoad((attempt) => attempt + 1)}>{t.preview.editorRetry}</button></div>
+			{editing && !save && (failure
+				? <div className="markdown-editor-status" role="alert"><span className="markdown-editor-problem">{failure}</span><button type="button" onClick={() => retryLoad((attempt) => attempt + 1)}>{t.preview.editorRetry}</button></div>
 				: <div className="preview-loading" role="status">{t.preview.loadingText}</div>)}
 			{editing && isJson && formatError && (
 				<div className="markdown-editor-status" role="alert">
@@ -270,7 +224,7 @@ export function TextWorkbench({ asset, html: renderHtml, favorite, onToggleFavor
 					<button type="button" onClick={() => setFormatError(null)}>{t.app.dismiss}</button>
 				</div>
 			)}
-			{editing && save && (save.state === "error" || save.state === "conflict") && (
+			{save && (save.state === "error" || save.state === "conflict") && (
 				<div className="markdown-editor-status" role="status">
 					{save.state === "error" && <><span className="markdown-editor-problem">{t.preview.editorFailed(save.error ?? "")}</span><button type="button" onClick={() => flush(save)}>{t.preview.editorRetry}</button></>}
 					{save.state === "conflict" && <>

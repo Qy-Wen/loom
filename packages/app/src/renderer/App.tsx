@@ -74,6 +74,7 @@ import { AssetPreview, PreviewActions } from "./workbench/preview/asset-preview.
 import { FolderBrowser } from "./workbench/browser/folder-browser.tsx";
 import { PreviewOverlay } from "./workbench/browser/preview-overlay.tsx";
 import { pruneCanvasSaves } from "./workbench/canvas/canvas-saves.ts";
+import { WorkbenchDocuments } from "./workbench/documents.ts";
 import { flushPendingSaves } from "./workbench/pending-saves.ts";
 import { existingLocation, remapLocation, ROOT_LOCATION, sameLocation, type BrowseLocation } from "./workbench/browser/folder-browser-model.ts";
 import { useLibraryDisplay, type LibraryDisplay } from "./library/use-library-display.ts";
@@ -164,6 +165,10 @@ export function App(): React.JSX.Element {
 	const { t } = useLocale();
 	const [endpoint, setEndpoint] = useState<AgentEndpoint | null>(null);
 	const [library, setLibrary] = useState<LibrarySnapshot>(EMPTY_LIBRARY);
+	const [libraryOpening, setLibraryOpening] = useState(0);
+	const documents = useMemo(() => new WorkbenchDocuments(), [library.rootPath, libraryOpening]);
+	const documentsRef = useRef(documents);
+	documentsRef.current = documents;
 	const { confirm } = useConfirmation(library.rootPath);
 	usePasteConflicts(library.rootPath);
 	const [picked, setPicked] = useState<TreeSelection>(emptyTreeSelection);
@@ -175,6 +180,8 @@ export function App(): React.JSX.Element {
 	const iconMode = libraryDisplay.fileDisplay === "icons";
 	const assetIds = useMemo(() => new Set(library.assets.map((asset) => asset.assetId)), [library.assets]);
 	const { workbenchView, setWorkbenchView, tabs, setTabs, documentPositions } = useWorkbenchState(library.rootPath, assetIds);
+	const tabsRef = useRef(tabs);
+	tabsRef.current = tabs;
 	const [location, setLocation] = useState<BrowseLocation>(ROOT_LOCATION);
 	const [revealAssetRequest, setRevealAssetRequest] = useState(0);
 	// The file open in the icon-mode preview overlay. List mode has tabs instead.
@@ -426,6 +433,7 @@ export function App(): React.JSX.Element {
 
 		return window.loom.onLibraryChanged((change) => {
 			if (change.type === "reset") {
+				setLibraryOpening((previous) => previous + 1);
 				detailRequests.current.resetLibrary();
 				setDescribing(false);
 				setEmbedding(false);
@@ -808,10 +816,23 @@ export function App(): React.JSX.Element {
 	}
 
 	/** Closing a tab shows its neighbour, and the tree selection follows it. */
-	function closeAssetTab(assetId: string): void {
-		const next = closeTab(tabs, assetId);
+	async function saveBeforeClosingDocument(assetId: string): Promise<boolean> {
+		try {
+			if (documents.get(assetId)) await flushPendingSaves(assetId);
+			return documentsRef.current === documents;
+		} catch (cause) {
+			setError(cause instanceof Error ? cause.message : String(cause));
+			return false;
+		}
+	}
+
+	async function closeAssetTab(assetId: string): Promise<void> {
+		if (!await saveBeforeClosingDocument(assetId)) return;
+		const current = tabsRef.current;
+		const next = closeTab(current, assetId);
 		setTabs(next);
-		if (next.active === tabs.active) return;
+		tabsRef.current = next;
+		if (next.active === current.active) return;
 		setPicked(next.active ? singleSelection(assetKey(next.active)) : emptyTreeSelection);
 	}
 
@@ -1517,13 +1538,13 @@ export function App(): React.JSX.Element {
 			await flushPendingSaves();
 			const snapshot = await open();
 			if (snapshot) {
-				const propertySnapshot = await window.loom.getPropertySnapshot();
 				setLibrary(snapshot);
 				clearLibrarySelection();
 				setRenamingAssetId(null);
 				setRenamingFolder(null);
 				setCutItems(null);
 				resetCollapsedFolders(snapshot.rootPath, snapshot.folders);
+				const propertySnapshot = await window.loom.getPropertySnapshot();
 				setProperties(propertySnapshot.properties);
 				setPropertyValues(propertySnapshot.values);
 				setGraphEdges(await window.loom.listGraphRelations());
@@ -1595,13 +1616,15 @@ export function App(): React.JSX.Element {
 	);
 
 	function renderPreview(asset: Asset): React.JSX.Element {
+		if (opening) return <div className="preview-loading" role="status">{t.app.opening}</div>;
 		const favorite = library.favoriteAssetIds.includes(asset.assetId);
 		const onToggleFavorite = () => void togglePreviewFavorite(asset);
 		return (
 			<AssetPreview
-				key={asset.assetId}
+				key={`${libraryOpening}:${asset.assetId}`}
 				asset={asset}
 				assets={library.assets}
+				documents={documents}
 				favorite={favorite}
 				onToggleFavorite={onToggleFavorite}
 				onGraded={selectAsset}
@@ -1641,8 +1664,12 @@ export function App(): React.JSX.Element {
 						onLocate={locateCanvasAsset}
 						onPreview={(target) => isCanvasFile(target.filename) ? selectAsset(target.assetId) : setCanvasPreviewId(target.assetId)} />
 				</Suspense>
-				{canvasPreview && <PreviewOverlay asset={canvasPreview} onClose={() => setCanvasPreviewId(null)}>
-					<AssetPreview key={canvasPreview.assetId} asset={canvasPreview} assets={library.assets}
+				{canvasPreview && !opening && <PreviewOverlay asset={canvasPreview} onClose={() => {
+					void saveBeforeClosingDocument(canvasPreview.assetId).then((saved) => {
+						if (saved) setCanvasPreviewId((current) => current === canvasPreview.assetId ? null : current);
+					});
+				}}>
+					<AssetPreview key={`${libraryOpening}:${canvasPreview.assetId}`} asset={canvasPreview} assets={library.assets} documents={documents}
 						onAddToChat={attachToChat}
 						outlineHost={outlineHost}
 						favorite={library.favoriteAssetIds.includes(canvasPreview.assetId)} onToggleFavorite={() => void togglePreviewFavorite(canvasPreview)} />
@@ -1845,7 +1872,11 @@ export function App(): React.JSX.Element {
 									onKeyDown={onLibraryKeyDown}
 								>
 									{previewAsset ? (
-										<PreviewOverlay asset={previewAsset} onClose={() => setPreviewAssetId(null)}>
+										<PreviewOverlay asset={previewAsset} onClose={() => {
+											void saveBeforeClosingDocument(previewAsset.assetId).then((saved) => {
+												if (saved) setPreviewAssetId((current) => current === previewAsset.assetId ? null : current);
+											});
+										}}>
 											{canvasIds.has(previewAsset.assetId) ? renderCanvas(previewAsset) : renderPreview(previewAsset)}
 										</PreviewOverlay>
 									) : null}

@@ -16,15 +16,7 @@ import { FavoriteButton } from "./favorite-button.tsx";
 import { markdownFindIconPath } from "./markdown-find.ts";
 import { MarkdownOutline } from "./markdown-outline.tsx";
 import { applyMarkdownDefaultFold } from "./markdown-section-fold.ts";
-import { TextFileSave, type TextFiles } from "./text-file-save.ts";
-
-const files: TextFiles = {
-	read: (assetId) => window.loom.readMarkdown(assetId),
-	save: (assetId, text, revision) => window.loom.saveMarkdown(assetId, text, revision),
-};
-
-/** Leaving and returning to a file finds its unsaved text, including a save conflict. */
-const sessions = new Map<string, TextFileSave>();
+import { useTextDocument, type WorkbenchDocuments } from "../documents.ts";
 const defaultFoldPreferenceKey = "loom.markdown.defaultFold";
 
 function readDefaultFoldLevel(): MarkdownDefaultFoldLevel {
@@ -37,9 +29,10 @@ function readDefaultFoldLevel(): MarkdownDefaultFoldLevel {
 }
 
 /** One text, save session and CodeMirror view for live editing, reading and source editing. */
-export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOpenAsset, onAddToChat, registerMarkdown, documentPositions, outlineHost }: {
+export function MarkdownEditor({ asset, assets, documents, favorite, onToggleFavorite, onOpenAsset, onAddToChat, registerMarkdown, documentPositions, outlineHost }: {
 	asset: Asset;
 	assets: Asset[];
+	documents: WorkbenchDocuments;
 	favorite: boolean;
 	onToggleFavorite: () => void;
 	onOpenAsset?: (assetId: string, heading?: string) => void;
@@ -48,11 +41,9 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 	documentPositions?: DocumentTabPositions;
 	outlineHost: HTMLElement | null;
 }): React.JSX.Element {
-	const { assetId, filename, modifiedAt, relativePath } = asset;
+	const { assetId, filename, relativePath } = asset;
 	const { t } = useLocale();
-	const [save, setSave] = useState<TextFileSave | null>(() => sessions.get(assetId) ?? null);
-	const saveRef = useRef(save);
-	const [failure, setFailure] = useState<string | null>(null);
+	const { save, failure } = useTextDocument(documents, asset);
 	const [actionIssue, setActionIssue] = useState<string | null>(null);
 	const [pickReference, setPickReference] = useState<((file: Asset) => void) | null>(null);
 	const [preferredMode, setPreferredMode] = useState<MarkdownMode>(() => {
@@ -64,7 +55,6 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 	const [findOpen, setFindOpen] = useState(false);
 	const [optionsOpen, setOptionsOpen] = useState(false);
 	const [outlineDocument, setOutlineDocument] = useState<Text | null>(null);
-	const [, rerender] = useState(0);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const hostRef = useRef<HTMLDivElement>(null);
 	const findHostRef = useRef<HTMLDivElement>(null);
@@ -80,37 +70,6 @@ export function MarkdownEditor({ asset, assets, favorite, onToggleFavorite, onOp
 	const mode: MarkdownMode = access === "read" || preferredMode === "read" ? "read" : access === "source" ? "source" : preferredMode;
 	const modeRef = useRef(mode);
 	modeRef.current = mode;
-
-	useEffect(() => {
-		let cancelled = false;
-		setFailure(null);
-		void files.read(assetId).then((snapshot) => {
-			if (cancelled) return;
-			const existing = saveRef.current ?? sessions.get(assetId);
-			if (existing) {
-				existing.external(snapshot);
-				if (saveRef.current === existing) return;
-			}
-			const session = existing ?? new TextFileSave(assetId, snapshot, files);
-			sessions.set(assetId, session);
-			saveRef.current = session;
-			setSave(session);
-		}).catch((cause) => {
-			if (!cancelled && !saveRef.current) setFailure(cause instanceof Error ? cause.message : String(cause));
-		});
-		return () => { cancelled = true; };
-	}, [assetId, modifiedAt, asset.size]);
-
-	useEffect(() => {
-		if (!save) return;
-		const unsubscribe = save.subscribe(() => rerender((version) => version + 1));
-		return () => {
-			unsubscribe();
-			void save.flush().catch(() => undefined).finally(() => {
-				if (!save.dirty && sessions.get(assetId) === save && save.state !== "conflict") sessions.delete(assetId);
-			});
-		};
-	}, [save, assetId]);
 
 	useLayoutEffect(() => () => {
 		const view = editorRef.current?.view;

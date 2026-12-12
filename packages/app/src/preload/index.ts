@@ -45,11 +45,10 @@ const api: LoomApi = {
 	readCanvas: (assetId) => ipcRenderer.invoke(IPC.readCanvas, assetId),
 	saveCanvas: (assetId, document, revision) => ipcRenderer.invoke(IPC.saveCanvas, assetId, document, revision),
 	readMarkdown: (assetId) => ipcRenderer.invoke(IPC.readMarkdown, assetId),
-	saveMarkdown: (assetId, text, revision) => ipcRenderer.invoke(IPC.saveMarkdown, assetId, text, revision),
-	readHtml: (assetId) => ipcRenderer.invoke(IPC.readHtml, assetId),
-	saveHtml: (assetId, text, revision) => ipcRenderer.invoke(IPC.saveHtml, assetId, text, revision),
-	readTextFile: (assetId) => ipcRenderer.invoke(IPC.readTextFile, assetId),
-	saveTextFile: (assetId, text, revision) => ipcRenderer.invoke(IPC.saveTextFile, assetId, text, revision),
+	openTextDocument: (assetId) => ipcRenderer.invoke(IPC.openTextDocument, assetId),
+	readTextDocument: (handle) => ipcRenderer.invoke(IPC.readTextDocument, handle),
+	saveTextDocument: (handle, text, revision) => ipcRenderer.invoke(IPC.saveTextDocument, handle, text, revision),
+	closeTextDocument: (handle) => ipcRenderer.invoke(IPC.closeTextDocument, handle),
 	setCanvasDirty: (dirty) => ipcRenderer.send(IPC.canvasDirtyChanged, dirty),
 	onFlushCanvasBeforeClose: (flush) => {
 		const handler = () => { void flush().then((ok) => ipcRenderer.send(IPC.canvasCloseReady, ok), () => ipcRenderer.send(IPC.canvasCloseReady, false)); };

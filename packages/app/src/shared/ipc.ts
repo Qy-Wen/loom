@@ -1,6 +1,6 @@
 import type { CloudBackupView, CloudConfigDraft, CloudJob, CloudProviderId, CloudPullChoice } from "./cloud-backup.ts";
 import type { CanvasDocument, CanvasSnapshot } from "./canvas.ts";
-import type { TextFileSaveResult, TextFileSnapshot } from "./text-file.ts";
+import type { OpenTextDocument, TextFileSaveResult, TextFileSnapshot } from "./text-file.ts";
 import type { ChatSettingsPatch } from "./chat-settings.ts";
 import type { ComposerReference } from "@loom/agent";
 import type { McpServiceSettings, McpServiceView } from "./mcp-service.ts";
@@ -192,11 +192,10 @@ export const IPC = {
 	readCanvas: "loom:readCanvas",
 	saveCanvas: "loom:saveCanvas",
 	readMarkdown: "loom:readMarkdown",
-	saveMarkdown: "loom:saveMarkdown",
-	readHtml: "loom:readHtml",
-	saveHtml: "loom:saveHtml",
-	readTextFile: "loom:readTextFile",
-	saveTextFile: "loom:saveTextFile",
+	openTextDocument: "loom:openTextDocument",
+	readTextDocument: "loom:readTextDocument",
+	saveTextDocument: "loom:saveTextDocument",
+	closeTextDocument: "loom:closeTextDocument",
 	canvasDirtyChanged: "loom:canvasDirtyChanged",
 	flushCanvasBeforeClose: "loom:flushCanvasBeforeClose",
 	canvasCloseReady: "loom:canvasCloseReady",
@@ -355,11 +354,10 @@ export interface LoomApi {
 	readCanvas: (assetId: string) => Promise<CanvasSnapshot>;
 	saveCanvas: (assetId: string, document: CanvasDocument, revision: string) => Promise<CanvasSnapshot | null>;
 	readMarkdown: (assetId: string) => Promise<TextFileSnapshot>;
-	saveMarkdown: (assetId: string, text: string, revision: string) => Promise<TextFileSaveResult>;
-	readHtml: (assetId: string) => Promise<TextFileSnapshot>;
-	saveHtml: (assetId: string, text: string, revision: string) => Promise<TextFileSaveResult>;
-	readTextFile: (assetId: string) => Promise<TextFileSnapshot>;
-	saveTextFile: (assetId: string, text: string, revision: string) => Promise<TextFileSaveResult>;
+	openTextDocument: (assetId: string) => Promise<OpenTextDocument>;
+	readTextDocument: (handle: string) => Promise<TextFileSnapshot>;
+	saveTextDocument: (handle: string, text: string, revision: string) => Promise<TextFileSaveResult>;
+	closeTextDocument: (handle: string) => Promise<void>;
 	setCanvasDirty: (dirty: boolean) => void;
 	onFlushCanvasBeforeClose: (flush: () => Promise<boolean>) => () => void;
 	renameFolder: (relativePath: string, name: string) => Promise<string>;

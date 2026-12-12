@@ -8,6 +8,11 @@ export interface TextFileSnapshot {
 
 export type TextFileSaveResult = { status: "saved"; snapshot: TextFileSnapshot } | { status: "conflict" };
 
+export interface OpenTextDocument {
+	handle: string;
+	snapshot: TextFileSnapshot;
+}
+
 export const TEXT_FILE_EDIT_LIMIT_BYTES = 10 * 1024 * 1024;
 
 export function isHtmlFile(path: string): boolean {

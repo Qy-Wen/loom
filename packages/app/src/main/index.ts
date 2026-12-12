@@ -59,6 +59,7 @@ import { createAppToolCatalog } from "./tools/catalog.ts";
 import { CanvasStore } from "./canvas/store.ts";
 import { saveCanvasBeforeWindowClose } from "./canvas/window-close.ts";
 import { TextFileStore } from "./storage/text-file.ts";
+import { registerTextDocumentIpc } from "./storage/text-document-ipc.ts";
 import { WebToolsService } from "./web/web-service.ts";
 import {
 	mergeMcpServers,
@@ -268,7 +269,7 @@ const localCore = new LocalCore();
 const canvasStore = new CanvasStore(localCore);
 const markdownStore = new TextFileStore(localCore, "Markdown");
 const htmlStore = new TextFileStore(localCore, "HTML");
-const textFileStore = new TextFileStore(localCore, "Text");
+const workbenchContents = new WeakSet<Electron.WebContents>();
 const toolCatalog = createAppToolCatalog(localCore, {
 	assets: {
 		embedAsset: embedAssetWithSettings,
@@ -465,6 +466,7 @@ function createWindow(): void {
 		},
 	});
 
+	workbenchContents.add(win.webContents);
 	guardWindow(win, {
 		trusted: process.env.ELECTRON_RENDERER_URL
 			? { devOrigin: process.env.ELECTRON_RENDERER_URL }
@@ -654,6 +656,7 @@ async function pasteWithConflicts(event: IpcMainInvokeEvent, absolutePaths: stri
 }
 
 function registerIpc(): void {
+	registerTextDocumentIpc(localCore, { markdown: markdownStore, html: htmlStore }, workbenchContents);
 	ipcMain.handle(IPC.getAgentEndpoint, (): AgentEndpoint => {
 		if (!agentServer) throw new Error("Agent server not started");
 		return agentServer.endpoint;
@@ -902,15 +905,6 @@ function registerIpc(): void {
 	ipcMain.handle(IPC.saveCanvas, (_event, id: string, document: unknown, revision: string) =>
 		localCore.runLibraryTask(() => canvasStore.save(id, document, revision)));
 	ipcMain.handle(IPC.readMarkdown, (_event, id: string) => localCore.runLibraryTask(() => markdownStore.read(id)));
-	ipcMain.handle(IPC.saveMarkdown, (_event, id: string, text: unknown, revision: unknown) =>
-		localCore.runLibraryTask(() => markdownStore.save(id, text, revision)));
-	ipcMain.handle(IPC.readHtml, (_event, id: string) => localCore.runLibraryTask(() => htmlStore.read(id)));
-	ipcMain.handle(IPC.saveHtml, (_event, id: string, text: unknown, revision: unknown) =>
-		localCore.runLibraryTask(() => htmlStore.save(id, text, revision)));
-	ipcMain.handle(IPC.readTextFile, (_event, id: string) =>
-		localCore.runLibraryTask(() => textFileStore.read(id, TEXT_FILE_EDIT_LIMIT_BYTES)));
-	ipcMain.handle(IPC.saveTextFile, (_event, id: string, text: unknown, revision: unknown) =>
-		localCore.runLibraryTask(() => textFileStore.save(id, text, revision)));
 
 	ipcMain.handle(IPC.renameFolder, (_event, relativePath: string, name: string) => {
 		return localCore.renameFolder(relativePath, name);

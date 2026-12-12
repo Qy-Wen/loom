@@ -53,16 +53,20 @@ export class TextFileSave implements PendingSave {
 
 	/** The editor's text changed. A save follows once typing pauses. */
 	edit(text: string): void {
+		if (text === this.text) return;
 		this.text = text;
 		if (!this.dirty) {
 			// Back to what is on disk: nothing to write.
 			clearTimeout(this.timer);
-			if (this.state === "dirty") this.setState("saved");
+			this.setState(this.state === "dirty" ? "saved" : this.state);
 			if (!this.running && this.state !== "conflict") removePendingSave(this);
 			return;
 		}
 		addPendingSave(this);
-		if (this.state === "conflict") return;
+		if (this.state === "conflict") {
+			this.setState("conflict");
+			return;
+		}
 		this.setState(this.running ? "saving" : "dirty");
 		clearTimeout(this.timer);
 		this.timer = setTimeout(() => { void this.flush().catch(() => undefined); }, this.delay);
@@ -95,6 +99,12 @@ export class TextFileSave implements PendingSave {
 		if (this.dirty || this.running) return false;
 		this.adopt(snapshot);
 		return true;
+	}
+
+	async refresh(current: () => boolean): Promise<void> {
+		const revision = this.revision;
+		const snapshot = await this.files.read(this.assetId);
+		if (current() && revision === this.revision) this.external(snapshot);
 	}
 
 	/** Take the file as it is on disk and drop the editor's unsaved text. The "Reload" choice. */
