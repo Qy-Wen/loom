@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>MusicXML</title>
+	<link rel="stylesheet" href="./editor.css">
+	<script type="module" src="./editor.js"></script>
+</head>
+<body>
+	<p id="status" role="status"></p>
+	<div id="viewport">
+		<form id="speed" hidden>
+			<label id="speed-caption" for="speed-percent">Playback speed</label>
+			<input id="speed-percent" type="number" min="10" max="300" step="1" value="100" inputmode="numeric" autocomplete="off">
+			<input id="speed-range" type="range" min="10" max="300" step="1" value="100" aria-labelledby="speed-caption">
+			<span aria-hidden="true">%</span>
+		</form>
+		<div id="score"></div>
+	</div>
+</body>
+</html>

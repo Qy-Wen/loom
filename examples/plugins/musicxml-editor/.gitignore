@@ -1,0 +1,4 @@
+node_modules/
+musicxml.loom-editor
+/soundfont/*.sf3
+/soundfont/.*.tmp

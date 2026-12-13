@@ -163,7 +163,7 @@ test("document handles expire when the same library is reopened", async ({ loomP
 	expect(await readFile(file, "utf8")).toBe("Original");
 });
 
-test("an installed editor renders, plays, edits and reports conflicting writes", async ({ loomPage: page, electronApp }, info) => {
+test("an installed editor renders and plays a score", async ({ loomPage: page, electronApp }, info) => {
 	test.skip(!electronApp, "isolated Electron required");
 	test.skip(!existsSync(editorFile), "Build examples/plugins/musicxml-editor before running this test");
 
@@ -190,53 +190,41 @@ test("an installed editor renders, plays, edits and reports conflicting writes",
 	const findGuest = () => electronApp!.context().pages().find((candidate) => candidate.url() === src);
 	await expect.poll(() => !!findGuest()).toBe(true);
 	const guest: Page = findGuest()!;
-	await expect(guest.getByRole("heading", { name: "Four notes" })).toBeVisible().catch(attachErrors);
+	await expect(guest.locator("#score")).toContainText("Four notes").catch(attachErrors);
 	await expect(guest.locator("#score svg").first()).toBeVisible();
 	expect(await guest.evaluate(() => [typeof Reflect.get(window, "loom"), typeof Reflect.get(window, "require")]))
 		.toEqual(["undefined", "undefined"]);
 	const toolbar = page.getByRole("toolbar", { name: "MusicXML score" });
 	await expect(toolbar.getByRole("button", { name: "Delete", exact: true })).toHaveCount(0);
-	await expect(toolbar.locator("button > svg[aria-hidden=true]")).toHaveCount(6);
+	await expect(toolbar.locator("button > svg[aria-hidden=true]")).toHaveCount(3);
+	await expect(toolbar.getByRole("button", { name: "Edit mode", exact: true })).toHaveCount(0);
 	await toolbar.getByRole("button", { name: "Add to Favorites", exact: true }).click();
 	await expect(toolbar.getByRole("button", { name: "Remove from Favorites", exact: true })).toBeVisible();
 	const play = toolbar.getByRole("button", { name: "Play", exact: true });
 	await expect(play).toBeEnabled();
+	const metronome = toolbar.getByRole("button", { name: "Metronome", exact: true });
+	await expect(metronome).toBeEnabled();
+	await expect(metronome).toHaveAttribute("aria-pressed", "false");
+	await metronome.click();
+	await expect(metronome).toHaveAttribute("aria-pressed", "true");
+	await metronome.click();
+	await expect(metronome).toHaveAttribute("aria-pressed", "false");
+	const tempo = toolbar.getByRole("button", { name: "♩ = 80", exact: true });
+	await expect(tempo).toBeEnabled();
+	await tempo.click();
+	await expect(guest.locator("#speed")).toBeVisible();
+	await guest.locator("#speed-range").fill("50");
+	await expect(toolbar.getByRole("button", { name: "♩ = 40", exact: true })).toBeVisible();
+	await guest.locator("#speed-range").fill("100");
+	await tempo.click();
+	await expect(guest.locator("#speed")).toBeHidden();
 	await expect(play).toHaveAttribute("data-tooltip", "Play");
 	const playPath = await play.locator("svg path").getAttribute("d");
-	await play.click();
+	await guest.locator("#viewport").click();
+	await guest.keyboard.press("Space");
 	const pause = toolbar.getByRole("button", { name: "Pause", exact: true });
 	await expect(pause).toHaveAttribute("data-tooltip", "Pause");
 	await expect(pause.locator("svg path")).not.toHaveAttribute("d", playPath!);
 	await pause.click();
 	await expect(play).toBeVisible();
-
-	await toolbar.getByRole("button", { name: "Edit mode" }).click();
-	const title = guest.getByRole("textbox", { name: "Score title" });
-	const changeTitle = async (text: string) => {
-		await title.click();
-		await title.press("ControlOrMeta+a");
-		await guest.keyboard.insertText(text);
-		await expect(title).toHaveValue(text);
-	};
-	await changeTitle("Edited title");
-	await expect(guest.getByRole("heading", { name: "Edited title" })).toBeVisible();
-	await toolbar.getByRole("button", { name: "Undo" }).click();
-	await expect(title).toHaveValue("Four notes");
-	await expect(toolbar.getByRole("button", { name: "Redo" })).toBeEnabled();
-	await title.click();
-	await title.press("ControlOrMeta+Shift+z");
-	await expect(title).toHaveValue("Edited title").catch(attachErrors);
-	const save = toolbar.getByRole("button", { name: "Save", exact: true });
-	await save.click();
-	await expect.poll(() => readFile(score, "utf8")).toContain("<movement-title>Edited title</movement-title>");
-	await changeTitle("Unsaved title");
-	const edited = await readFile(score, "utf8");
-	await writeFile(score, edited.replace("Edited title", "External title"));
-	await save.click();
-	const conflict = page.getByRole("alert").filter({ hasText: "This file was modified on disk." });
-	await expect(conflict).toBeVisible();
-	await expect(title).toHaveValue("Unsaved title");
-	expect(await readFile(score, "utf8")).toContain("<movement-title>External title</movement-title>");
-	await conflict.getByRole("button", { name: "Reload" }).click();
-	await expect(title).toHaveValue("External title");
 });
