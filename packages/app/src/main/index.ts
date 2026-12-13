@@ -109,7 +109,6 @@ import { EDITOR_EXTENSION_SCHEME } from "../shared/editor-extension.ts";
 import { allowEditorExtension } from "./editor-extensions/guest.ts";
 import { registerEditorExtensionIpc } from "./editor-extensions/ipc.ts";
 import { EditorPackages } from "./editor-extensions/packages.ts";
-import { TEXT_FILE_EDIT_LIMIT_BYTES } from "../shared/text-file.ts";
 import { ChatModelService } from "./models/chat-model-service.ts";
 import { applyChatSettingsPatch, parseChatSettingsPatch, publicChatSettings } from "./tools/chat-settings-tools.ts";
 import { builtinProviders } from "@earendil-works/pi-ai/providers/all";
@@ -277,8 +276,30 @@ const htmlStore = new TextFileStore(localCore, "HTML");
 const workbenchContents = new WeakSet<Electron.WebContents>();
 const editorPackages = new EditorPackages(join(loomConfigDir(process.env.LOOM_E2E === "1", app.getPath("userData")), "editor-extensions"));
 const allowEditorGuest = allowEditorExtension(editorPackages);
-const allowHtmlGuest = allowHtmlPreview((id) => localCore.runLibraryTask(async () =>
-	(await htmlStore.read(id, TEXT_FILE_EDIT_LIMIT_BYTES)).text));
+const allowHtmlGuest = allowHtmlPreview(localCore, htmlStore, async (guest, path) => {
+	const { t } = await uiCopy();
+	if (guest.isDestroyed()) return false;
+	const host = guest.hostWebContents;
+	const window = host && BrowserWindow.fromWebContents(host);
+	if (!window || window.isDestroyed()) return false;
+	const lifetime = new AbortController();
+	const cancel = () => lifetime.abort();
+	guest.once("destroyed", cancel);
+	try {
+		const { response } = await dialog.showMessageBox(window, {
+			type: "question",
+			title: t.preview.midiPermissionTitle,
+			message: t.preview.midiPermissionMessage(path),
+			detail: t.preview.midiPermissionDetail,
+			buttons: [t.common.cancel, t.preview.midiPermissionAllow],
+			defaultId: 0,
+			cancelId: 0,
+			noLink: true,
+			signal: lifetime.signal,
+		});
+		return response === 1;
+	} finally { if (!guest.isDestroyed()) guest.removeListener("destroyed", cancel); }
+});
 const toolCatalog = createAppToolCatalog(localCore, {
 	assets: {
 		embedAsset: embedAssetWithSettings,

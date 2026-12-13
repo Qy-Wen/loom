@@ -1,9 +1,10 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import type { ElectronApplication, Page } from "playwright";
 import { HTML_PREVIEW_LOAD_TIMEOUT, inPreview } from "./html-preview.ts";
-import { expect, test } from "./loom.ts";
+import { expect, launchTestElectron, test } from "./loom.ts";
 
 test("an HTML file opened from the tree can be previewed, edited and saved", async ({ loomPage: page, electronApp }) => {
 	test.skip(!electronApp, "isolated Electron required");
@@ -51,6 +52,89 @@ test("an HTML file opened from the tree can be previewed, edited and saved", asy
 	await source.press("ControlOrMeta+z");
 	await source.press("ControlOrMeta+s");
 	await expect.poll(() => readFile(file, "utf8")).toContain("<h1>Original report</h1>");
+});
+
+test("HTML storage is available by default, isolated by file, and survives restarting Loom", async ({ testRoot, unopenedLibraryRoot: root }) => {
+	test.skip(Boolean(process.env.LOOM_CDP_URL?.trim()), "isolated Electron required");
+	const userData = join(testRoot, "user-data");
+	await mkdir(userData);
+	const html = `<!doctype html><output id="record"></output><script>
+		try { document.querySelector('#record').textContent = localStorage.getItem('record') ?? 'empty'; }
+		catch (error) { document.querySelector('#record').textContent = error.name; }
+	</script>`;
+	await Promise.all([
+		writeFile(join(userData, "last-library.json"), JSON.stringify({ rootPath: root })),
+		writeFile(join(userData, "general.json"), JSON.stringify({ language: "en", reopenLastLibrary: true })),
+		writeFile(join(root, "practice.html"), html),
+		writeFile(join(root, "other.html"), html),
+		writeFile(join(root, "embed.md"), "![[practice.html]]"),
+	]);
+	let app: ElectronApplication | undefined;
+	let page: Page;
+	const open = (name: string) => page.locator(".asset-list .asset-row").filter({ hasText: name }).click();
+	const guest = () => page.locator(".workbench webview");
+	const record = () => inPreview(guest(), "document.querySelector('#record')?.textContent");
+	async function showRecord(expected: string) {
+		await expect.poll(record, { timeout: HTML_PREVIEW_LOAD_TIMEOUT }).toBe(expected);
+	}
+	try {
+		app = await launchTestElectron(userData);
+		page = await app.firstWindow();
+		await open("practice.html");
+		await showRecord("empty");
+		await inPreview(guest(), "localStorage.setItem('record', 'one answer')");
+		await open("other.html");
+		await showRecord("empty");
+		await inPreview(guest(), "localStorage.setItem('record', 'another answer')");
+		await open("embed.md");
+		await showRecord("one answer");
+
+		await app.close();
+		app = undefined;
+		app = await launchTestElectron(userData);
+		page = await app.firstWindow();
+		await open("practice.html");
+		await showRecord("one answer");
+		await open("other.html");
+		await showRecord("another answer");
+	} finally { await app?.close(); }
+});
+
+test("HTML previews require MIDI consent for each preview", async ({ loomPage: page, electronApp }) => {
+	test.skip(!electronApp, "isolated Electron required");
+	const root = () => page.evaluate(async () => (await window.loom.getLibrarySnapshot()).rootPath);
+	await expect.poll(root).toBeTruthy();
+	await writeFile(join((await root())!, "practice.html"), "<!doctype html><h1>Piano practice</h1>");
+	await electronApp!.evaluate(({ dialog }) => {
+		const prompts: string[] = [];
+		Reflect.set(dialog, "midiTestPrompts", prompts);
+		dialog.showMessageBox = (async (_window, options) => {
+			prompts.push(options.message);
+			return { response: prompts.length === 1 ? 0 : 1, checkboxChecked: false };
+		}) as typeof dialog.showMessageBox;
+	});
+	const open = () => page.locator(".asset-list .asset-row").filter({ hasText: "practice.html" }).click();
+	const guest = page.locator(".html-page-preview webview");
+	const prompts = () => electronApp!.evaluate(({ dialog }) => Reflect.get(dialog, "midiTestPrompts") as string[]);
+	const request = (sysex: boolean) => inPreview(guest, `navigator.requestMIDIAccess({ sysex: ${sysex} }).then(
+		(access) => access.sysexEnabled ? 'SysEx allowed' : 'MIDI allowed', (error) => error.name)`);
+	const previewReady = () => expect.poll(() => inPreview(guest, "typeof navigator.requestMIDIAccess"), {
+		timeout: HTML_PREVIEW_LOAD_TIMEOUT,
+	}).toBe("function");
+	await open();
+	await previewReady();
+	expect(await prompts()).toEqual([]);
+	expect(await request(false)).toBe("NotAllowedError");
+	expect(await request(true)).toBe("NotAllowedError");
+	expect(await prompts()).toEqual(["Allow “practice.html” to use MIDI devices?"]);
+
+	await page.getByRole("button", { name: "Close practice.html", exact: true }).click();
+	await open();
+	await previewReady();
+	expect(await request(false)).toBe("MIDI allowed");
+	expect(await request(false)).toBe("MIDI allowed");
+	expect(await request(true)).toBe("SysEx allowed");
+	expect(await prompts()).toHaveLength(2);
 });
 
 test("HTML opens interactively in the workbench with an isolated offline guest", async ({ loomPage: page, electronApp }) => {
