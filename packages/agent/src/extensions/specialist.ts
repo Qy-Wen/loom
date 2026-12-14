@@ -1,6 +1,7 @@
 import { Type } from "typebox";
 import { AssistantEntry, configure, defineExtension, defineTool, type Extension, type ToolRegistration } from "../durable-adapter.ts";
 import { userTextFromContent } from "../context/attachments.ts";
+import { ASSET_REFERENCE_REPLY_INSTRUCTIONS } from "../context/asset-reference.ts";
 import type { LoomTool } from "../types.ts";
 import { isMcpToolName } from "../tools/tool-permission.ts";
 import { markdownAuthoringSection } from "./markdown-authoring.ts";
@@ -22,10 +23,10 @@ export const RETRIEVE_SYSTEM_PROMPT =
 	"Choose the search by what you know. If you know a word the file or its name would contain, use search_assets: it matches those words only and sees every file. If you only know what the content is about, or the question describes it in other words, start with deep_search_assets: it finds passages by meaning and sees only indexed files, and its indexedCount says how many, so fall back to search_assets when that is 0 or low. Do not retry search_assets with guessed synonyms; that is what deep_search_assets is for. Use them only to discover assets whose ids are not supplied, then inspect_asset for the selected result. " +
 	"inspect_asset returns metadata and available write-ups, not the full text of a source file. If you need source text, use read on the relativePath returned by inspect_asset. " +
 	"Do not create, edit, or delete files, and do not call generation tools. " +
-	"When you name a library file, write an <asset_ref> block with path, asset_id, and type on their own lines, in that order, copied from the tool result. Omit asset_id when the result has none. Do not invent paths or ids. " +
+	ASSET_REFERENCE_REPLY_INSTRUCTIONS + " " +
 	"For a library folder, write <folder_ref>\npath: relative/folder\n</folder_ref>, copying the library-relative folder path from a tool result or user reference. A folder reference does not include its file contents. " +
-	"Search does not follow relations. When provenance matters, call inspect_asset on the important results: its links are connected files, so include their asset_ref and the relation type. " +
-	"Reply with those blocks and the passages that answer the task.";
+	"Search does not follow relations. When provenance matters, call inspect_asset on the important results: its links are connected files, so include each connected asset's referenceLink and the relation type. " +
+	"Reply with the reference links and passages that answer the task.";
 
 export const CREATE_SYSTEM_PROMPT =
 	"You handle the delegated creative task, primarily generating assets. You share the connected MCP tools with the main agent. Use the tools needed to complete only this task. " +
@@ -81,7 +82,7 @@ export function specialistParameters() {
 
 export function specialistDescription(role: SpecialistRole): string {
 	if (role === "retrieve") {
-		return "Consider delegation only when there are multiple independent retrieval tasks that can run in parallel. Handle a single retrieval task, including a multi-step one, directly with search_assets, deep_search_assets, and inspect_asset. Pass each task's full question in goal, including asset ids when needed. Returns asset ids and passages. Independent calls in the same turn run together.";
+		return "Consider delegation only when there are multiple independent retrieval tasks that can run in parallel. Handle a single retrieval task, including a multi-step one, directly with search_assets, deep_search_assets, and inspect_asset. Pass each task's full question in goal, including asset ids when needed. Returns reference links and passages. Independent calls in the same turn run together.";
 	}
 	return "Run a creative task with the shared MCP tools in a fresh context. Pass a self-contained brief in goal, including source asset ids when the task needs them. Can inspect supplied asset ids, read and edit files, and run FFmpeg media tools, but does not search the library. Returns an outcome summary and any library paths written. Independent calls in the same turn run together.";
 }

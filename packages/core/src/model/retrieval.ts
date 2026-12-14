@@ -18,6 +18,8 @@ export interface AssetPropertyFilter {
 
 export interface AssetSearchQuery {
 	query?: string;
+	/** Exact library-relative file path. */
+	relativePath?: string;
 	type?: AssetType;
 	properties?: AssetPropertyFilter[];
 	/** Tag names, case-insensitive. A file must have every one. An unknown tag matches nothing. */

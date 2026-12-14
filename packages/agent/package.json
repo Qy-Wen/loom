@@ -9,6 +9,7 @@
     "./chat-runtime": "./src/models/chat-provider.ts",
     "./composer-image": "./src/context/composer-image.ts",
     "./attachments": "./src/context/attachments.ts",
+    "./asset-reference": "./src/context/asset-reference.ts",
     "./composer-asset": "./src/context/composer-asset.ts",
     "./tool-permission": "./src/tools/tool-permission.ts",
     "./tools": "./src/tools/index.ts",

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { test } from "node:test";
@@ -11,11 +11,14 @@ test("asset tools return structured safe results", async () => {
 	const root = await mkdtemp(join(tmpdir(), "loom-asset-tools-"));
 	const core = new LocalCore();
 	try {
-		await writeFile(join(root, "hero.jpg"), "image");
+		const filename = "hero [首图].jpg";
+		await writeFile(join(root, filename), "image");
+		await mkdir(join(root, "archive"));
+		await writeFile(join(root, "archive", filename), "another image");
 		await writeFile(join(root, "clip.mp4"), "video");
 		await writeFile(join(root, "rain.mp3"), "audio");
 		const snapshot = await core.openLibrary(root);
-		const hero = snapshot.assets.find((asset) => asset.filename === "hero.jpg");
+		const hero = snapshot.assets.find((asset) => asset.relativePath === filename);
 		const clip = snapshot.assets.find((asset) => asset.filename === "clip.mp4");
 		const rain = snapshot.assets.find((asset) => asset.filename === "rain.mp3");
 		assert.ok(hero);
@@ -53,9 +56,22 @@ test("asset tools return structured safe results", async () => {
 		assert.ok((searchResult.content as string).includes(hero.assetId));
 		assert.equal(JSON.stringify(searchResult).includes(root), false);
 
+		const heroLink = `[hero \\[首图\\].jpg](#loom-asset:${hero.assetId})`;
+		const searchBody = JSON.parse(searchResult.content as string) as { assets: Array<{ assetId: string; referenceLink: string }> };
+		assert.equal(searchBody.assets.find((asset) => asset.assetId === hero.assetId)?.referenceLink, heroLink);
+		const exact = await search.execute({ relativePath: filename }) as LoomToolResult;
+		assert.equal((exact.data as { total: number }).total, 1);
+		assert.deepEqual((exact.data as typeof searchBody).assets.map((asset) => asset.referenceLink), [heroLink]);
+		const missing = await search.execute({ relativePath: "hero.jpg" }) as LoomToolResult;
+		assert.equal((missing.data as { total: number }).total, 0);
+
+		await core.createRelation(hero.assetId, clip.assetId, "reference");
 		const detailResult = await inspect.execute({ assetId: hero.assetId }) as LoomToolResult;
 		assert.equal((detailResult.data as { kind: string }).kind, "asset_detail");
 		assert.equal(JSON.stringify(detailResult).includes(root), false);
+		const detail = JSON.parse(detailResult.content as string) as { referenceLink: string; links: Array<{ asset: { referenceLink: string } }> };
+		assert.equal(detail.referenceLink, heroLink);
+		assert.deepEqual(detail.links.map(({ asset }) => asset.referenceLink), [`[clip.mp4](#loom-asset:${clip.assetId})`]);
 
 		const described = await describe.execute({ assetId: hero.assetId }) as LoomToolResult;
 		assert.equal((described.data as { status: string }).status, "ready");
@@ -88,10 +104,11 @@ test("asset tools return structured safe results", async () => {
 		const embedded = await core.embedTextAsset(hero.assetId, { modelId: "test-embed", embed: async (texts) => texts.map(() => [0.1, 0.2]) });
 		assert.equal(embedded.status, "ready");
 		const deepHit = await deep.execute({ query: "test image", type: "image" }) as LoomToolResult;
-		const hitBody = JSON.parse(deepHit.content as string) as { total: number; indexedCount: number; assets: Array<{ assetId: string; passage?: string }> };
+		const hitBody = JSON.parse(deepHit.content as string) as { total: number; indexedCount: number; assets: Array<{ assetId: string; referenceLink: string; passage?: string }> };
 		assert.equal(hitBody.indexedCount, 1);
 		assert.equal(hitBody.total, 1);
 		assert.equal(hitBody.assets[0]?.assetId, hero.assetId);
+		assert.equal(hitBody.assets[0]?.referenceLink, heroLink);
 		assert.match(hitBody.assets[0]?.passage ?? "", /test image/i);
 		assert.equal(JSON.stringify(deepHit).includes(root), false);
 

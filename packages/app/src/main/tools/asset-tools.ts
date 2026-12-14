@@ -12,19 +12,7 @@ import type {
 	VideoVlmStatus,
 } from "@loom/core";
 import type { LoomTool, LoomToolResult } from "@loom/agent";
-
-interface SearchAssetsArgs {
-	query?: string;
-	type?: AssetSearchQuery["type"];
-	properties?: Array<{
-		name: string;
-		operator: PropertyFilterOperator;
-		value: PropertyValue;
-	}>;
-	tags?: string[];
-	favorite?: boolean;
-	limit?: number;
-}
+import { withAssetReferenceLink } from "@loom/agent/asset-reference";
 
 interface InspectAssetArgs {
 	assetId: string;
@@ -59,14 +47,15 @@ export function createAssetTools(core: LocalCore, options: AssetToolOptions): Lo
 				"it does not understand meaning and returns whole files, not passages. " +
 				"Chinese, Japanese, and Korean are matched by word. A query with no text lists files by type and property. " +
 				"Use it to find a file by name or exact wording. To find what a document says, or a passage by meaning, use deep_search_assets. " +
-				"Returns asset IDs; use inspect_asset for one result.",
+				"Use relativePath for an exact path lookup. Each result includes an asset ID and a copy-ready referenceLink. Use inspect_asset for details.",
 			parameters: searchParameters("Words to find in a filename, relative path, property value, text extract, or caption. Case-insensitive; every word must match."),
 			execute: async (rawArgs, signal) => {
 				const args = validateSearchArgs(rawArgs, "search_assets");
 				const result = await core.searchAssets(args, signal);
+				const assets = result.assets.map(withAssetReferenceLink);
 				return {
-					content: JSON.stringify({ total: result.total, assets: result.assets }),
-					data: result,
+					content: JSON.stringify({ total: result.total, assets }),
+					data: { ...result, assets },
 				} satisfies LoomToolResult;
 			},
 		},
@@ -77,7 +66,7 @@ export function createAssetTools(core: LocalCore, options: AssetToolOptions): Lo
 				"It only sees files that have been indexed (embed_asset): .md/.txt/.csv/.json files and described images, videos, and audio. " +
 				"A file that is not indexed cannot appear; use search_assets for it. " +
 				"Full-text and vector matches are fused, then an optional Rerank model reorders the passages. Each file appears once with its best passage. " +
-				"Returns asset IDs with the matching passage (and its parent passage for context), plus indexedCount, the number of searchable files. " +
+				"Returns asset IDs and copy-ready referenceLink values with the matching passage (and its parent passage for context), plus indexedCount, the number of searchable files. " +
 				"If indexedCount is 0 or small, tell the user that few files are indexed, fall back to search_assets, or index files first. " +
 				"Type and property filters apply. A query is required.",
 			parameters: { ...searchParameters("What to look for. Words that appear in the passage, or a description of its meaning."), required: ["query"] },
@@ -99,9 +88,10 @@ export function createAssetTools(core: LocalCore, options: AssetToolOptions): Lo
 						rerank = undefined;
 					}
 					const result = await core.deepSearchAssets(query, provider, rerank, jobSignal);
+					const assets = result.assets.map(withAssetReferenceLink);
 					return {
-						content: JSON.stringify({ total: result.total, indexedCount: result.indexedCount, assets: result.assets }),
-						data: result,
+						content: JSON.stringify({ total: result.total, indexedCount: result.indexedCount, assets }),
+						data: { ...result, assets },
 					} satisfies LoomToolResult;
 				}, signal);
 			},
@@ -111,6 +101,7 @@ export function createAssetTools(core: LocalCore, options: AssetToolOptions): Lo
 			description:
 				"Inspect one asset by stable assetId. Returns file metadata, custom properties, relations, " +
 				"a VLM or Audio write-up when the image, video, or audio has been described, text-index status, and a safe preview reference. " +
+				"Includes a copy-ready referenceLink for the inspected asset and each related asset. " +
 				"Never accepts or returns an absolute filesystem path.",
 			parameters: {
 				type: "object",
@@ -123,9 +114,13 @@ export function createAssetTools(core: LocalCore, options: AssetToolOptions): Lo
 			execute: async (rawArgs) => {
 				const args = validateInspectArgs(rawArgs);
 				const result = await core.inspectAsset(args.assetId);
+				const data = withAssetReferenceLink({
+					...result,
+					links: result.links.map((link) => ({ ...link, asset: withAssetReferenceLink(link.asset) })),
+				});
 				return {
-					content: JSON.stringify(result),
-					data: result,
+					content: JSON.stringify(data),
+					data,
 				} satisfies LoomToolResult;
 			},
 		},
@@ -235,6 +230,7 @@ function searchParameters(queryDescription: string) {
 		type: "object",
 		properties: {
 			query: { type: "string", description: queryDescription },
+			relativePath: { type: "string", minLength: 1, description: "Exact library-relative file path, e.g. notes/example.md." },
 			type: { type: "string", enum: ["image", "video", "audio", "text", "other"] },
 			properties: {
 				type: "array",
@@ -261,18 +257,22 @@ function searchParameters(queryDescription: string) {
 	} as const;
 }
 
-function validateSearchArgs(value: unknown, tool: string): SearchAssetsArgs {
+function validateSearchArgs(value: unknown, tool: string): AssetSearchQuery {
 	if (!isRecord(value)) throw new TypeError(`${tool} arguments must be an object`);
-	const result: SearchAssetsArgs = {};
+	const result: AssetSearchQuery = {};
 	if (value.query !== undefined) {
 		if (typeof value.query !== "string") throw new TypeError("query must be a string");
 		result.query = value.query;
+	}
+	if (value.relativePath !== undefined) {
+		if (typeof value.relativePath !== "string" || !value.relativePath) throw new TypeError("relativePath must be a non-empty string");
+		result.relativePath = value.relativePath;
 	}
 	if (value.type !== undefined) {
 		if (!["image", "video", "audio", "text", "other"].includes(String(value.type))) {
 			throw new TypeError("type is not a supported asset type");
 		}
-		result.type = value.type as SearchAssetsArgs["type"];
+		result.type = value.type as AssetSearchQuery["type"];
 	}
 	if (value.limit !== undefined) {
 		if (typeof value.limit !== "number" || !Number.isFinite(value.limit)) throw new TypeError("limit must be a number");

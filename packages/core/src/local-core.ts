@@ -470,9 +470,11 @@ export class LocalCore {
 		// Resolved once. A name that is not a tag yields undefined, which no file can have.
 		const wantedTagIds = (query.tags ?? []).map((name) => tagIdByName.get(name.trim().toLowerCase()));
 		const favorites = new Set(favoriteIds);
+		const relativePath = process.platform === "win32" ? query.relativePath?.replaceAll("\\", "/") : query.relativePath;
 		const passes = (assetId: string): boolean => {
 			const asset = assetsById.get(assetId);
 			if (!asset) return false;
+			if (relativePath !== undefined && asset.relativePath !== relativePath) return false;
 			if (query.type && asset.type !== query.type) return false;
 			if (query.favorite !== undefined && favorites.has(assetId) !== query.favorite) return false;
 			if (wantedTagIds.length > 0) {

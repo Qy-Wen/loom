@@ -7,8 +7,9 @@ describe("systemPromptForLibrary", () => {
 		const prompt = systemPromptForLibrary("D:\\library");
 		assert.match(prompt, /working directory, is D:\\library/);
 		assert.match(prompt, /read, edit, write, and the available shell tool \(bash or powershell\)/);
-		assert.match(prompt, /<asset_ref>\npath: [^\n]+\nasset_id: [^\n]+\ntype: text\n<\/asset_ref>/);
-		assert.match(prompt, /Omit asset_id when you do not have one/);
+		assert.match(prompt, /copy its referenceLink from the tool result as an inline Markdown link/);
+		assert.match(prompt, /use the relativePath argument of search_assets for an exact lookup/);
+		assert.match(prompt, /If no link can be resolved, give the library-relative path as plain text/);
 		assert.match(prompt, /<system-reminder>/);
 		assert.match(prompt, /<ui_selection>/);
 		assert.match(prompt, /Pass the full question in goal, including asset ids from <asset_ref> or <ui_selection>/);

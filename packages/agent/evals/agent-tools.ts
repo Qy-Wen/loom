@@ -12,6 +12,7 @@ import { pathToFileURL } from "node:url";
 import { Type } from "typebox";
 import { EVAL_FILES } from "../../core/evals/library.ts";
 import { contentWithPlacedAssets, implicitSelectionAttachments, foldUserText, type AssetRefAttachment } from "../src/context/attachments.ts";
+import { ASSET_REFERENCE_REPLY_INSTRUCTIONS, withAssetReferenceLink } from "../src/context/asset-reference.ts";
 import type { EntryRecord, LiveState, LibraryRuntime } from "../src/durable.ts";
 import { openEvalAgent, context } from "./runtime.ts";
 import type { LoomTool } from "../src/types.ts";
@@ -28,11 +29,11 @@ export type AgentEvalResult = {
 const AGENT_EVAL_SYSTEM_PROMPT =
 	"You are Loom, an assistant for a local creative asset workspace. " +
 	"The working directory is the asset library the user has open. " +
-	"Use run_retrieve_agent to search or inspect the library. Pass the full question in goal, including asset ids from <asset_ref> or <ui_selection> when the task needs them. It returns <asset_ref> blocks and passages. You do not have search_assets, deep_search_assets, or inspect_asset. " +
+	"Use run_retrieve_agent to search or inspect the library. Pass the full question in goal, including asset ids from <asset_ref> or <ui_selection> when the task needs them. It returns reference links and passages. You do not have search_assets, deep_search_assets, or inspect_asset. " +
 	"A user message may include <asset_ref> blocks for library files the user placed in the text. " +
 	"A <system-reminder> after those words is context the app attached, not text they typed. It may contain a <ui_selection> for the file selected in the library. That selection may or may not be related to the task. " +
 	"Use those blocks when they say this/the file without naming one. If they name a different path, prefer that. " +
-	"When your reply names a library file, write an <asset_ref> block with path, asset_id, and type on their own lines, in that order. Copy path and asset_id from the tool result or from a user <asset_ref>. Omit asset_id when you do not have one. Do not invent paths or ids. " +
+	ASSET_REFERENCE_REPLY_INSTRUCTIONS + " " +
 	"Do not use bash, write, or edit for looking up or inspecting a library file that is already identified.";
 
 /** Related words, so the mock "deep" search can match by meaning the way the real vectors would. */
@@ -52,16 +53,17 @@ function expandWords(words: readonly string[]): Set<string> {
  * file's name, path, or text. Deep search ranks by word overlap after expanding related words, and returns the best few,
  * like a vector search that always returns the nearest passages.
  */
-function mockSearch(query: string | undefined, deep: boolean): { total: number; assets: unknown[] } {
+function mockSearch(query: string | undefined, deep: boolean, relativePath?: string): { total: number; assets: unknown[] } {
 	const words = (query ?? "").toLowerCase().match(/[\p{L}\p{N}-]+/gu) ?? [];
 	const wanted = deep ? expandWords(words) : new Set(words);
-	const scored = EVAL_FILES.map((file) => {
+	const candidates = relativePath === undefined ? EVAL_FILES : EVAL_FILES.filter((file) => file.relativePath === relativePath);
+	const scored = candidates.map((file) => {
 		const haystack = `${file.relativePath} ${file.text}`.toLowerCase();
 		const hits = [...wanted].filter((word) => haystack.includes(word)).length;
 		return { file, hits };
 	}).filter((row) => deep ? row.hits > 0 : words.every((word) => row.hits > 0 && `${row.file.relativePath} ${row.file.text}`.toLowerCase().includes(word)))
 		.sort((a, b) => b.hits - a.hits).slice(0, deep ? 3 : 10);
-	const assets = scored.map(({ file }) => ({
+	const assets = scored.map(({ file }) => withAssetReferenceLink({
 		assetId: file.relativePath === "notes/river.md" ? "eval-river" : file.relativePath === "recipes/soup.md" ? "eval-soup" : `eval-${file.relativePath}`,
 		relativePath: file.relativePath, filename: file.relativePath.split("/").at(-1), type: "text", properties: [],
 		...(deep ? { passage: file.text } : {}),
@@ -80,9 +82,12 @@ export const MOCK_TOOLS: LoomTool[] = [
 			"it does not understand meaning and returns whole files, not passages. " +
 			"Chinese, Japanese, and Korean are matched by word. A query with no text lists files by type and property. " +
 			"Use it to find a file by name or exact wording. To find what a document says, or a passage by meaning, use deep_search_assets. " +
-			"Returns asset IDs; use inspect_asset for one result.",
-		parameters: Type.Object({ query: Type.Optional(Type.String()), type: Type.Optional(Type.String()) }),
-		execute: (args) => JSON.stringify(mockSearch((args as { query?: string }).query, false)),
+			"Use relativePath for an exact path lookup. Each result includes an asset ID and a copy-ready referenceLink. Use inspect_asset for details.",
+		parameters: Type.Object({ query: Type.Optional(Type.String()), type: Type.Optional(Type.String()), relativePath: Type.Optional(Type.String()) }),
+		execute: (args) => {
+			const { query, relativePath } = args as { query?: string; relativePath?: string };
+			return JSON.stringify(mockSearch(query, false, relativePath));
+		},
 	},
 	{
 		name: "deep_search_assets",
@@ -91,25 +96,28 @@ export const MOCK_TOOLS: LoomTool[] = [
 			"It only sees files that have been indexed (embed_asset): .md/.txt/.csv/.json files and described images, videos, and audio. " +
 			"A file that is not indexed cannot appear; use search_assets for it. " +
 			"Full-text and vector matches are fused, then an optional Rerank model reorders the passages. Each file appears once with its best passage. " +
-			"Returns asset IDs with the matching passage (and its parent passage for context), plus indexedCount, the number of searchable files. " +
+			"Returns asset IDs and copy-ready referenceLink values with the matching passage (and its parent passage for context), plus indexedCount, the number of searchable files. " +
 			"If indexedCount is 0 or small, tell the user that few files are indexed, fall back to search_assets, or index files first. " +
 			"Type and property filters apply. A query is required.",
-		parameters: Type.Object({ query: Type.String({ minLength: 1 }), type: Type.Optional(Type.String()) }),
-		execute: (args) => JSON.stringify({ ...mockSearch((args as { query?: string }).query, true), indexedCount: EVAL_FILES.length }),
+		parameters: Type.Object({ query: Type.String({ minLength: 1 }), type: Type.Optional(Type.String()), relativePath: Type.Optional(Type.String()) }),
+		execute: (args) => {
+			const { query, relativePath } = args as { query: string; relativePath?: string };
+			return JSON.stringify({ ...mockSearch(query, true, relativePath), indexedCount: EVAL_FILES.length });
+		},
 	},
 	{
 		name: "inspect_asset",
-		description: "Inspect one asset by stable assetId. Returns file metadata, custom properties, relations, available write-ups, text-index status, and a safe preview reference. Does not return the full source text.",
+		description: "Inspect one asset by stable assetId. Returns file metadata, custom properties, relations, available write-ups, text-index status, a safe preview reference, and a copy-ready referenceLink. Does not return the full source text.",
 		parameters: Type.Object({ assetId: Type.String({ minLength: 1 }) }),
 		execute: (args) => {
 			const assetId = (args as { assetId: string }).assetId;
 			const path = assetId === "eval-soup" ? "recipes/soup.md" : assetId === "eval-river" ? "notes/river.md" : undefined;
 			if (!path) throw new Error(`Unknown eval asset: ${assetId}`);
-			return JSON.stringify({
+			return JSON.stringify(withAssetReferenceLink({
 				kind: "asset_detail", assetId, relativePath: path, filename: path.split("/").at(-1), type: "text", properties: [], links: [],
 				textEmbed: { status: "idle" }, imageVlm: { status: "idle" }, videoVlm: { status: "idle" }, audioWriteup: { status: "idle" },
 				previewRef: `loom-asset://asset/${assetId}`,
-			});
+			}));
 		},
 	},
 ];

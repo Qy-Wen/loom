@@ -24,6 +24,8 @@ test("parent shares retrieval and MCP tools with the corresponding specialists",
 	assert.match(RETRIEVE_SYSTEM_PROMPT, /deep_search_assets/);
 	assert.match(RETRIEVE_SYSTEM_PROMPT, /indexedCount/);
 	assert.match(RETRIEVE_SYSTEM_PROMPT, /Search does not follow relations/);
+	assert.match(RETRIEVE_SYSTEM_PROMPT, /copy its referenceLink from the tool result as an inline Markdown link/);
+	assert.match(RETRIEVE_SYSTEM_PROMPT, /include each connected asset's referenceLink and the relation type/);
 	assert.doesNotMatch(RETRIEVE_SYSTEM_PROMPT, /linkedFrom/);
 	assert.match(specialistDescription("retrieve"), /only when there are multiple independent retrieval tasks that can run in parallel/);
 	assert.match(specialistDescription("retrieve"), /Handle a single retrieval task, including a multi-step one, directly/);
