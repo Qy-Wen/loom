@@ -149,6 +149,27 @@ test("HTML wiki embeds render in sandboxed frames and stay compact inside tables
 	assert.doesNotMatch(renderMarkdown("| Report |\n| --- |\n| ![[Report.HTM]] |", interactive), /data-html-preview-src/);
 });
 
+test("native library embeds render with the same asset previews as wiki embeds", () => {
+	const assets: Asset[] = [
+		{ ...libraryAsset("image", "cover.png"), type: "image" },
+		{ ...libraryAsset("movie", "clip.mp4"), type: "video" },
+		{ ...libraryAsset("sound", "sound.wav"), type: "audio" },
+		libraryAsset("html", "page.html"), libraryAsset("note", "note.md"),
+		libraryAsset("canvas", "board.canvas"), libraryAsset("file", "data.txt"),
+	];
+	const context = { fromRelativePath: "notes/source.md", assets };
+	for (const file of ["cover.png", "clip.mp4", "sound.wav", "page.html", "note.md#Details", "board.canvas", "data.txt"]) {
+		const wiki = `![[${file}|Preview]]`;
+		for (const native of [`![Preview](../${file})`, `![Preview][ref]\n\n[ref]: ../${file}`]) {
+			assert.equal(renderMarkdown(native, context), renderMarkdown(wiki, context));
+		}
+	}
+	const table = (embed: string) => renderMarkdown(`| File |\n| --- |\n| ${embed} |`, context);
+	assert.equal(table("![Preview](../page.html)"), table("![[page.html\\|Preview]]"));
+	assert.match(renderMarkdown("![](../cover.png)", context), /alt=""/);
+	assert.match(renderMarkdown("[![Cover](../cover.png)](https://example.com)", context), /<a href="https:\/\/example.com"[^>]*><img[^>]*alt="Cover"[^>]*><\/a>/);
+});
+
 const library = [
 	libraryAsset("notes", "产品说明.md"),
 	libraryAsset("deep", "产品/说明.md"),

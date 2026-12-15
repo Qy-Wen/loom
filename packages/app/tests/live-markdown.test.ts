@@ -4,7 +4,7 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { ensureSyntaxTree } from "@codemirror/language";
 import { EditorSelection, EditorState, RangeSet } from "@codemirror/state";
 import type { Asset } from "@loom/core";
-import { liveBlockDecorations, liveBlocks, liveDecorations, liveDrag, markdownImageDecorations, setFocused, snapToSymbols, liveLibrary, updateLibrary, wikiEmbedDecorations } from "../src/renderer/workbench/preview/live-markdown.ts";
+import { assetEmbedDecorations, liveBlockDecorations, liveBlocks, liveDecorations, liveDrag, markdownImageDecorations, setFocused, snapToSymbols, liveLibrary, updateLibrary } from "../src/renderer/workbench/preview/live-markdown.ts";
 
 const asset = (assetId: string, relativePath: string): Asset => ({
 	assetId, relativePath, filename: relativePath.split("/").pop()!, type: relativePath.endsWith(".png") ? "image" : "text",
@@ -44,7 +44,7 @@ function decorate(text: string, cursor = text.length, anchor = cursor, library =
 	const lines: string[] = [];
 	const widgets: string[] = [];
 	const targets: string[] = [];
-	for (const cursor = RangeSet.iter([liveDecorations(state), markdownImageDecorations(state), wikiEmbedDecorations(state)]); cursor.value; cursor.next()) {
+	for (const cursor = RangeSet.iter([liveDecorations(state), markdownImageDecorations(state), assetEmbedDecorations(state)]); cursor.value; cursor.next()) {
 		const { from, to, value } = cursor;
 		const spec = value.spec as { class?: string; widget?: { src?: string; assetId?: string }; attributes?: Record<string, string> };
 		const name = spec.class ?? spec.attributes?.class ?? "";
@@ -194,14 +194,17 @@ test("self embeds show the ordinary wiki link and reveal their syntax at the car
 	}
 });
 
-test("wiki embeds stay rendered at the caret, and standard Markdown images still reveal their source", () => {
-	const text = "![[图/架构图.png]] ![](图/架构图.png)\n\n末";
+test("library images share embed behavior and web images reveal their source at the caret", () => {
+	const text = "![[图/架构图.png]] ![](图/架构图.png) ![](https://example.com/image.png)\n\n末";
 	const away = decorate(text, text.length);
-	assert.equal(away.widgets.length, 2);
-	assert.equal(away.widgets[0], "![[图/架构图.png]]=>asset:pic");
-	assert.match(away.widgets[1], /^!\[\]\(图\/架构图.png\)=>loom-asset:/);
+	assert.deepEqual(away.widgets, [
+		"![[图/架构图.png]]=>asset:pic",
+		"![](图/架构图.png)=>asset:pic",
+		"![](https://example.com/image.png)=>https://example.com/image.png",
+	]);
 	assert.deepEqual(decorate(text, 4).widgets, away.widgets);
-	assert.deepEqual(decorate(text, text.indexOf("![]") + 4).widgets, [away.widgets[0]]);
+	assert.deepEqual(decorate(text, text.indexOf("![]") + 4).widgets, away.widgets);
+	assert.deepEqual(decorate(text, text.indexOf("https") + 4).widgets, away.widgets.slice(0, 2));
 });
 
 test("a missing embedded picture is marked broken", () => {

@@ -7,7 +7,6 @@ import { isCanvasFile } from "../../../shared/canvas.ts";
 import { isMarkdownFile } from "../../../shared/markdown-file.ts";
 import { isHtmlFile } from "../../../shared/text-file.ts";
 import { createAssetLookup, matchWikiLink, resolveLinkTarget, resolveWikiTarget, type AssetLookup } from "@loom/core/references";
-import { assetPreviewUrl } from "../../assets/asset-utils.ts";
 import { anchorOf } from "./heading-key.ts";
 import { matchBlockMath, matchInlineMath, renderMath } from "./math.ts";
 import { searchSelection } from "./markdown-find-widgets.ts";
@@ -19,8 +18,8 @@ import { hydrateMermaid } from "./mermaid.ts";
 import { parseTable } from "./table.ts";
 import { editorHeading } from "./editor-heading.ts";
 import { inlineMarkdownDestination, isPassthroughHref, markdownHeadingText, markdownReference, markdownReferenceDefinitions, type MarkdownReferenceDefinitions } from "./markdown.ts";
-import { FILE_EXTENSION_CLASS, FILE_LINK_CLASS, fileExtensionLabel, renderAssetEmbed } from "./embed-renderers.ts";
-import { canvasEmbedHeight, canvasEmbedSizing, editingEmbed, htmlEmbedHeights, WikiEmbedWidget } from "./live-embed.ts";
+import { FILE_EXTENSION_CLASS, FILE_LINK_CLASS, fileExtensionLabel, renderAssetEmbed, type AssetEmbedReference } from "./embed-renderers.ts";
+import { AssetEmbedWidget, canvasEmbedHeight, canvasEmbedSizing, editingEmbed, htmlEmbedHeights } from "./live-embed.ts";
 import { imageLayout, ImageWidget, LIVE_IMAGE_MAX_HEIGHT, liveImageSizing } from "./live-image.ts";
 
 /**
@@ -820,7 +819,7 @@ function trailingRenderedBlock(view: EditorView): { from: number; end: number; f
 	for (; ranges.value && ranges.from < textEnd; ranges.next()) {
 		if (ranges.to < textEnd) continue;
 		const { block, widget } = ranges.value.spec;
-		const standalone = (widget instanceof WikiEmbedWidget || widget instanceof RuleWidget)
+		const standalone = (widget instanceof AssetEmbedWidget || widget instanceof RuleWidget)
 			&& !doc.sliceString(line.from, ranges.from).trim();
 		// Table replacements already include the blank separator in their own range.
 		if ((block && widget) || standalone) return { from: ranges.from, end: line.to, foldSeparator: !(widget instanceof TableWidget) };
@@ -1068,7 +1067,7 @@ function wikiAnchor(target: string): string | undefined {
 }
 
 /** Static replacements let CodeMirror account for embed heights beyond the current viewport. */
-export function wikiEmbedDecorations(state: EditorState): DecorationSet {
+export function assetEmbedDecorations(state: EditorState): DecorationSet {
 	const context = state.field(libraryField, false);
 	if (!context) return Decoration.none;
 	const found: Range<Decoration>[] = [];
@@ -1076,34 +1075,53 @@ export function wikiEmbedDecorations(state: EditorState): DecorationSet {
 	const canvasHeight = state.field(canvasEmbedHeight, false);
 	const htmlHeights = state.field(htmlEmbedHeights, false);
 	const open = state.facet(handlersFacet)?.openAsset;
-	wikiReferences(state, 0, state.doc.length, (match, range) => {
+	const addEmbed = (asset: Asset, reference: AssetEmbedReference, range: WikiRange) => {
 		if (editing?.from === range.from) return;
-		const asset = resolveWikiTarget(match.target, context.lookup);
-		if (!asset || asset.relativePath === context.fromRelativePath) return;
-		const anchor = wikiAnchor(match.target);
-		const html = renderAssetEmbed(asset, match, anchor, { interactiveHtml: true });
-		const canvas = isCanvasFile(asset.relativePath);
+		const anchor = wikiAnchor(reference.target);
+		const self = asset.relativePath === context.fromRelativePath;
+		const html = renderAssetEmbed(asset, reference, anchor, { interactiveHtml: true, compact: self });
+		const canvas = !self && isCanvasFile(asset.relativePath);
 		const documentContext = canvas || isMarkdownFile(asset.relativePath) ? context : undefined;
 		const line = state.doc.lineAt(range.from);
 		const standalone = range.from === line.from && range.to === line.to;
 		const block = canvas && standalone;
 		const measureHeight = standalone && isHtmlFile(asset.relativePath);
 		const estimatedHeight = canvas ? canvasHeight : measureHeight ? htmlHeights?.get(asset.assetId) : undefined;
-		const widget = new WikiEmbedWidget(range.to - range.from, asset.assetId, anchor, html, open, documentContext, { estimatedHeight, measureHeight });
+		const widget = new AssetEmbedWidget(range.to - range.from, asset.assetId, anchor, html, open, documentContext, { estimatedHeight, measureHeight });
 		found.push(Decoration.replace({ widget, block }).range(range.from, range.to));
+	};
+	wikiReferences(state, 0, state.doc.length, (match, range) => {
+		const asset = resolveWikiTarget(match.target, context.lookup);
+		if (asset && asset.relativePath !== context.fromRelativePath) addEmbed(asset, match, range);
 	}, true);
-	return Decoration.set(found);
+	syntaxTree(state).iterate({
+		enter(node) {
+			if (node.name === "Table") return false;
+			if (node.name !== "Image") return;
+			const target = markdownLinkTarget(state, node.node);
+			const asset = target && resolveLinkTarget(context.fromRelativePath, target.href, context.lookup);
+			if (target && asset) {
+				const label = markdownHeadingText(state.doc.sliceString(target.from, target.to)).label;
+				addEmbed(asset, {
+					target: target.href, label, alt: label, title: target.title,
+					imageLink: asset.type === "image" ? imageLinkAttributes(state, node.node) : undefined,
+				}, node);
+			}
+			return false;
+		},
+	});
+	return Decoration.set(found, true);
 }
 
 const embedDecorations = StateField.define<DecorationSet>({
-	create: wikiEmbedDecorations,
+	create: assetEmbedDecorations,
 	update(value, { startState, state, docChanged }) {
 		return docChanged || syntaxTree(startState) !== syntaxTree(state)
 			|| startState.field(libraryField, false) !== state.field(libraryField, false)
 			|| startState.field(editingEmbed, false) !== state.field(editingEmbed, false)
 			|| startState.field(canvasEmbedHeight, false) !== state.field(canvasEmbedHeight, false)
 			|| startState.field(htmlEmbedHeights, false) !== state.field(htmlEmbedHeights, false)
-			? wikiEmbedDecorations(state) : value;
+			? assetEmbedDecorations(state) : value;
 	},
 	provide: (field) => EditorView.decorations.from(field),
 });
@@ -1195,7 +1213,16 @@ function linkAttributes(state: EditorState, href: string): Record<string, string
 	return attributes;
 }
 
-/** Markdown images use the library path or web address resolved from their destination. */
+function imageLinkAttributes(state: EditorState, image: SyntaxNodeRef) {
+	let parent = image.parent;
+	while (parent && parent.name !== "Link") parent = parent.parent;
+	const destination = parent && markdownLinkTarget(state, parent);
+	if (!destination?.href) return undefined;
+	const attributes = linkAttributes(state, destination.href);
+	return { assetId: attributes["data-asset-id"], anchor: attributes["data-anchor"], href: attributes["data-href"] };
+}
+
+/** Web images keep the native image preview. Unresolved library paths are marked in the source. */
 export function markdownImageDecorations(state: EditorState): DecorationSet {
 	const context = state.field(libraryField, false);
 	if (!context) return Decoration.none;
@@ -1206,25 +1233,19 @@ export function markdownImageDecorations(state: EditorState): DecorationSet {
 			const target = markdownLinkTarget(state, node.node);
 			if (!target?.href) return;
 			const asset = resolveLinkTarget(context.fromRelativePath, target.href, context.lookup);
-			const remote = asset === null && /^https?:/i.test(target.href);
-			if (asset === null && !remote) return;
+			if (asset === undefined) found.push(Decoration.mark({ class: "cm-live-broken" }).range(node.from, node.to));
+			if (asset !== null || !/^https?:/i.test(target.href)) return false;
 			const line = state.doc.lineAt(node.from);
 			const block = node.to <= line.to && node.node.parent?.parent?.name === "Document"
 				&& !state.doc.sliceString(line.from, node.from).trim() && !state.doc.sliceString(node.to, line.to).trim();
 			const from = block ? line.from : node.from;
 			const to = block ? line.to : node.to;
-			if ((asset || remote) && !touched(state, from, to)) {
+			if (!touched(state, from, to)) {
 				const alt = markdownHeadingText(state.doc.sliceString(target.from, target.to)).label;
-				let parent = node.node.parent;
-				while (parent && parent.name !== "Link") parent = parent.parent;
-				const destination = parent && markdownLinkTarget(state, parent);
-				const attributes = destination?.href ? linkAttributes(state, destination.href) : undefined;
-				const link = attributes && { assetId: attributes["data-asset-id"], anchor: attributes["data-anchor"], href: attributes["data-href"] };
-				const widget = new ImageWidget(asset ? assetPreviewUrl(asset) : target.href, alt, block, state, target.title, link);
+				const widget = new ImageWidget(target.href, alt, block, state, target.title, imageLinkAttributes(state, node.node));
 				found.push(Decoration.replace({ widget, block }).range(from, to));
-			} else if (!asset && !remote) {
-				found.push(Decoration.mark({ class: "cm-live-broken" }).range(node.from, node.to));
 			}
+			return false;
 		},
 	});
 	return Decoration.set(found, true);

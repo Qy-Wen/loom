@@ -3,6 +3,8 @@ import { ViewPlugin, WidgetType, type EditorView } from "@codemirror/view";
 import { observeHtmlEmbeds } from "./markdown-html-embed.ts";
 import { embeddedReference, hydrateMarkdownEmbeds } from "./markdown-embeds.ts";
 import type { MarkdownRenderContext } from "./markdown.ts";
+import { EMBED_IMAGE_LINK_SELECTOR } from "./embed-renderers.ts";
+import { openReference, pressedReference } from "./live-reference.ts";
 
 interface SourceRange {
 	from: number;
@@ -65,7 +67,7 @@ export const canvasEmbedSizing = ViewPlugin.fromClass(class {
 	}
 });
 
-const instances = new WeakMap<HTMLElement, WikiEmbedWidget>();
+const instances = new WeakMap<HTMLElement, AssetEmbedWidget>();
 const observers = new WeakMap<HTMLElement, ResizeObserver>();
 const loads = new WeakMap<HTMLElement, AbortController>();
 
@@ -77,7 +79,7 @@ export function embedUnderPointer(view: EditorView, target: Element | null): (So
 	return { from, to: from + widget.length, assetId: widget.assetId, anchor: widget.anchor };
 }
 
-export class WikiEmbedWidget extends WidgetType {
+export class AssetEmbedWidget extends WidgetType {
 	readonly length: number;
 	readonly assetId: string;
 	readonly anchor: string | undefined;
@@ -103,15 +105,15 @@ export class WikiEmbedWidget extends WidgetType {
 
 	get estimatedHeight(): number { return this.layoutHeight; }
 
-	eq(other: WikiEmbedWidget): boolean {
+	eq(other: AssetEmbedWidget): boolean {
 		return this.estimatedHeight === other.estimatedHeight && this.sameContent(other);
 	}
 
-	updateDOM(_element: HTMLElement, _view: EditorView, previous: WikiEmbedWidget): boolean {
+	updateDOM(_element: HTMLElement, _view: EditorView, previous: AssetEmbedWidget): boolean {
 		return this.sameContent(previous);
 	}
 
-	private sameContent(other: WikiEmbedWidget): boolean {
+	private sameContent(other: AssetEmbedWidget): boolean {
 		return this.length === other.length && this.html === other.html && this.context === other.context && this.measureHeight === other.measureHeight;
 	}
 
@@ -121,7 +123,20 @@ export class WikiEmbedWidget extends WidgetType {
 		element.dataset.length = String(this.length);
 		element.innerHTML = this.html;
 		instances.set(element, this);
+		let imageReference: ReturnType<typeof pressedReference>;
+		element.addEventListener("mousedown", (event) => {
+			const link = event.target instanceof Element && event.target.closest(EMBED_IMAGE_LINK_SELECTOR);
+			imageReference = link ? pressedReference(event) : undefined;
+		});
 		element.addEventListener("click", (event) => {
+			const target = event.target instanceof Element ? event.target.closest<HTMLElement>(EMBED_IMAGE_LINK_SELECTOR) : null;
+			const imageLink = event.detail === 0 ? target : imageReference?.(event);
+			imageReference = undefined;
+			if (target) {
+				event.preventDefault();
+				if (imageLink) openReference(imageLink, this.open);
+				return;
+			}
 			const reference = embeddedReference(event.target);
 			if (!reference) return;
 			event.preventDefault();

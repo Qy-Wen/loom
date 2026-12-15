@@ -3,7 +3,6 @@ import MarkdownIt from "markdown-it";
 import texmath from "markdown-it-texmath";
 import katex from "katex";
 import { createAssetLookup, matchWikiLink, resolveLibraryHref, resolveLinkTarget, resolveWikiTarget, type AssetLookup, type WikiLinkMatch } from "@loom/core/references";
-import { assetPreviewUrl } from "../../assets/asset-utils.ts";
 import { anchorOf, headingKey } from "./heading-key.ts";
 import { fileExtensionLabel, FILE_LINK_CLASS, renderAssetEmbed, renderFileExtension } from "./embed-renderers.ts";
 import { KATEX_OPTIONS, MATH_DELIMITERS } from "./math.ts";
@@ -150,9 +149,22 @@ markdown.renderer.rules.image = (tokens, idx, options, env, self) => {
 	} else if (src && /^(javascript|vbscript|data):/i.test(src.trim())) {
 		token.attrSet("src", "");
 	} else if (context && src && !isPassthroughHref(src)) {
-		const asset = assetForHref(context, src);
-		if (asset) token.attrSet("src", assetPreviewUrl(asset));
-		else if (context.fromRelativePath && resolveLinkTarget(context.fromRelativePath, src, lookupOf(context)) === undefined) {
+		const asset = resolveLinkTarget(context.fromRelativePath, src, lookupOf(context));
+		if (asset) {
+			const label = self.renderInlineAsText(token.children ?? [], options, env);
+			const linked = token.meta?.linkedImage === true;
+			// An enclosing link owns navigation and cannot contain an embed's own file link or player controls.
+			if (linked && asset.type !== "image") return markdown.utils.escapeHtml(label || asset.filename);
+			const hash = src.indexOf("#");
+			const html = renderAssetEmbed(asset, {
+				target: src, label, alt: label, title: String(token.attrGet("title") ?? ""),
+			}, hash === -1 ? undefined : anchorOf(src.slice(hash + 1)), {
+				compact: linked || token.meta?.compactImage === true || context.compactEmbeds || asset.relativePath === context.fromRelativePath,
+				interactiveHtml: context.interactiveHtml,
+			});
+			return context.compactEmbeds ? cellEmbed(html) : html;
+		}
+		if (context.fromRelativePath && asset === undefined) {
 			token.attrSet("class", BROKEN_REFERENCE_CLASS);
 		}
 	}
@@ -163,9 +175,9 @@ export function isPassthroughHref(href: string): boolean {
 	return /^(https?:|loom-asset:|mailto:|blob:|#)/i.test(href.trim());
 }
 
-function assetForHref(context: MarkdownRenderContext, src: string): Asset | undefined {
-	const target = resolveLinkTarget(context.fromRelativePath, src, lookupOf(context));
-	return target ?? undefined;
+function cellEmbed(html: string, sourceFrom?: number): string {
+	const offset = sourceFrom === undefined ? "" : ` data-source-from="${sourceFrom}"`;
+	return `<span class="markdown-cell-embed"${offset} contenteditable="false">${html}</span>`;
 }
 
 /**
@@ -186,16 +198,20 @@ markdown.renderer.rules.wiki_embed = (tokens, idx, _options, env) => {
 		compact: compact || context?.compactEmbeds,
 		interactiveHtml: context?.interactiveHtml,
 	});
-	return context?.compactEmbeds ? `<span class="markdown-cell-embed" data-source-from="${reference.from}" contenteditable="false">${html}</span>` : html;
+	return context?.compactEmbeds ? cellEmbed(html, reference.from) : html;
 };
 markdown.renderer.rules.wiki_file_extension = (tokens, idx) => renderFileExtension(tokens[idx].content);
 
-markdown.core.ruler.after("inline", "compact_table_embeds", ({ tokens }) => {
-	for (let index = 1; index < tokens.length; index++) {
-		const previous = tokens[index - 1].type;
-		if (previous !== "td_open" && previous !== "th_open") continue;
-		for (const child of tokens[index].children ?? []) {
-			if (child.type === "wiki_embed" && child.meta) (child.meta.embed as WikiEmbedToken).compact = true;
+markdown.core.ruler.after("inline", "embed_layout", ({ tokens }) => {
+	for (const [index, token] of tokens.entries()) {
+		const previous = tokens[index - 1]?.type;
+		const compact = previous === "td_open" || previous === "th_open";
+		let linked = false;
+		for (const child of token.children ?? []) {
+			if (child.type === "link_open") linked = true;
+			else if (child.type === "link_close") linked = false;
+			else if (compact && child.type === "wiki_embed" && child.meta) (child.meta.embed as WikiEmbedToken).compact = true;
+			else if (child.type === "image") child.meta = { ...child.meta, compactImage: compact, linkedImage: linked };
 		}
 	}
 });
@@ -255,8 +271,9 @@ markdown.inline.ruler.before("link", "wiki_link", (state, silent) => {
 });
 
 export function renderMarkdown(source: string, context?: MarkdownRenderContext, heading?: string): string {
-	if (!heading) return markdown.render(source, context as never);
-	const env = context ?? {};
+	// Definitions belong to the document being rendered. The library lookup can be shared across documents.
+	const env = context ? { ...context, lookup: lookupOf(context), references: undefined } : {};
+	if (!heading) return markdown.render(source, env);
 	const tokens = markdown.parse(source, env);
 	const isHeading = (token: MarkdownToken) => token.type === "heading_open" && token.level === 0;
 	const start = tokens.findIndex((token, index) => isHeading(token) && headingTokenKey(tokens[index + 1]) === heading);

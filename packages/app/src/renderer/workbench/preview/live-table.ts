@@ -397,14 +397,14 @@ export class TableWidget extends WidgetType {
 			event.preventDefault();
 			event.stopPropagation();
 			const { doc, readOnly } = view.state;
-			const offset = Number(embed.dataset.sourceFrom) + 3;
+			const offset = embed.dataset.sourceFrom === undefined ? undefined : Number(embed.dataset.sourceFrom) + 3;
 			void hooks.chooseEmbedAction(readOnly).then((action) => {
 				if (!embed.isConnected || view.state.doc !== doc) return;
 				if (action === "open_embed") hooks.openAsset(assetId, target?.dataset.anchor);
 				if (action === "edit_embed" && !view.state.readOnly) {
 					dropPick(wrap);
 					cell.focus({ preventScroll: true });
-					selectCellText(cell, { from: offset, to: offset });
+					if (offset !== undefined) selectCellText(cell, { from: offset, to: offset });
 				}
 			}).catch(() => undefined);
 			return true;
@@ -417,11 +417,11 @@ export class TableWidget extends WidgetType {
 			// A press in a cell ends a block that was picked, and may start a new one by being dragged into another cell.
 			dropPick(wrap);
 			trackPress(wrap, { row: Number(cell.dataset.row), column: Number(cell.dataset.column) });
-			if (event.target instanceof Element && event.target.matches(EMBED_IMAGE_SELECTOR)) return;
 			if (reference) {
 				if (!view.state.readOnly) event.preventDefault();
 				return;
 			}
+			if (event.target instanceof Element && event.target.matches(EMBED_IMAGE_SELECTOR)) return;
 			// A cell that is not being edited shows its result. A click turns it into its text first.
 			if (!view.state.readOnly && cell !== cell.ownerDocument.activeElement) {
 				event.preventDefault();

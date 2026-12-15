@@ -1,16 +1,24 @@
 import type { Asset } from "@loom/core";
-import type { WikiLinkMatch } from "@loom/core/references";
 import { isCanvasFile } from "../../../shared/canvas.ts";
 import { isMarkdownFile } from "../../../shared/markdown-file.ts";
 import { markdownEmbedLayout } from "../../../shared/markdown-reference.ts";
 import { isHtmlFile, TEXT_FILE_EDIT_LIMIT_BYTES } from "../../../shared/text-file.ts";
 import { assetPosterUrl, assetPreviewUrl, extensionOf } from "../../assets/asset-utils.ts";
 
-type WikiTarget = Pick<WikiLinkMatch, "target" | "label">;
+export interface AssetEmbedReference {
+	target: string;
+	label: string;
+	alt?: string;
+	title?: string;
+	imageLink?: { assetId?: string; anchor?: string; href?: string };
+}
 
 interface EmbedContent {
 	asset: Asset;
 	label: string;
+	alt: string;
+	title: string;
+	imageLink: string;
 	extension: string;
 	href: string;
 	src: string;
@@ -20,6 +28,7 @@ interface EmbedContent {
 
 export const EMBED_LINK_SELECTOR = "a[data-embed-link]";
 export const EMBED_IMAGE_SELECTOR = "img[data-embed-image-id]";
+export const EMBED_IMAGE_LINK_SELECTOR = "a[data-embed-image-link]";
 export const NOTE_EMBED_SELECTOR = ".markdown-note-embed[data-note-asset-id]";
 export const CANVAS_EMBED_SELECTOR = ".markdown-canvas-embed[data-canvas-asset-id]";
 export const FILE_LINK_CLASS = "markdown-file-link";
@@ -29,7 +38,7 @@ function escapeHtml(value: string): string {
 	return value.replaceAll("&", "&amp;").replaceAll('"', "&quot;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
 }
 
-export function fileExtensionLabel(asset: Asset, { target, label }: WikiTarget): string {
+export function fileExtensionLabel(asset: Asset, { target, label }: AssetEmbedReference): string {
 	if (label) return "";
 	const extension = extensionOf(asset.filename);
 	return extensionOf(target || asset.filename) === extension ? "" : extension.slice(1);
@@ -39,8 +48,8 @@ export function renderFileExtension(extension: string): string {
 	return extension ? `<small class="${FILE_EXTENSION_CLASS}">${escapeHtml(extension)}</small>` : "";
 }
 
-function fileCard({ href, label, extension }: EmbedContent): string {
-	return `<a class="markdown-embed-file ${FILE_LINK_CLASS}" ${href}><span>${label}</span>${renderFileExtension(extension)}</a>`;
+function fileCard({ href, label, title, extension }: EmbedContent): string {
+	return `<a class="markdown-embed-file ${FILE_LINK_CLASS}" ${href}${title}><span>${label}</span>${renderFileExtension(extension)}</a>`;
 }
 
 function mediaBlock(embed: EmbedContent, preview: string): string {
@@ -48,9 +57,10 @@ function mediaBlock(embed: EmbedContent, preview: string): string {
 }
 
 function imagePreview(embed: EmbedContent): string {
-	const { asset, src, label, compact } = embed;
-	const image = `<img class="cm-live-image markdown-embed-image" data-embed-image-id="${escapeHtml(asset.assetId)}" src="${src}" alt="${label}" loading="lazy" draggable="false" tabindex="0">`;
-	return compact ? image : mediaBlock(embed, image);
+	const { asset, src, alt, title, imageLink, compact } = embed;
+	const focusable = imageLink ? "" : ' tabindex="0"';
+	const image = `<img class="cm-live-image markdown-embed-image" data-embed-image-id="${escapeHtml(asset.assetId)}" src="${src}" alt="${alt}" loading="lazy" draggable="false"${focusable}${title}>`;
+	return compact ? image : mediaBlock(embed, imageLink ? `<a data-embed-image-link${imageLink}>${image}</a>` : image);
 }
 
 function videoPreview(embed: EmbedContent): string {
@@ -75,7 +85,7 @@ const renderers: Partial<Record<Asset["type"], (content: EmbedContent) => string
 };
 
 /** Shared by the editor and rendered Markdown. Table cells use compact embeds. */
-export function renderAssetEmbed(asset: Asset, reference: WikiTarget, anchor: string | undefined, {
+export function renderAssetEmbed(asset: Asset, reference: AssetEmbedReference, anchor: string | undefined, {
 	compact = false, interactiveHtml = false,
 }: { compact?: boolean; interactiveHtml?: boolean } = {}): string {
 	const htmlFile = isHtmlFile(asset.relativePath);
@@ -83,9 +93,19 @@ export function renderAssetEmbed(asset: Asset, reference: WikiTarget, anchor: st
 	const renderer = compact && (htmlFile || canvasFile || markdownEmbedLayout(asset.type) === "block")
 		? fileCard : htmlFile ? htmlPreview : renderers[asset.type] ?? fileCard;
 	const fragment = anchor ? ` data-anchor="${escapeHtml(anchor)}"` : "";
+	const imageLinkAttributes = [
+		["data-asset-id", reference.imageLink?.assetId],
+		["data-anchor", reference.imageLink?.anchor],
+	].map(([name, value]) => value ? ` ${name}="${escapeHtml(value)}"` : "").join("");
+	const imageLink = imageLinkAttributes || reference.imageLink?.href
+		? ` href="${escapeHtml(reference.imageLink?.href || "#")}"${imageLinkAttributes}` : "";
+	const label = reference.label || reference.target || asset.filename;
 	const html = renderer({
 		asset,
-		label: escapeHtml(reference.label || reference.target || asset.filename),
+		label: escapeHtml(label),
+		alt: escapeHtml(reference.alt ?? label),
+		title: reference.title ? ` title="${escapeHtml(reference.title)}"` : "",
+		imageLink,
 		extension: fileExtensionLabel(asset, reference),
 		href: `href="#" data-embed-link data-asset-id="${escapeHtml(asset.assetId)}"${fragment}`,
 		src: escapeHtml(assetPreviewUrl(asset)),

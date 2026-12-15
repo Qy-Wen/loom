@@ -747,6 +747,10 @@
 	inline-size: 100%;
 }
 
+.markdown-embed-media > a[data-embed-image-link] {
+	max-inline-size: 100%;
+}
+
 .markdown-embed-html {
 	display: block;
 	inline-size: 100%;

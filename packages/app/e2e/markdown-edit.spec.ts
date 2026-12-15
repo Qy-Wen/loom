@@ -227,7 +227,9 @@ test("internal links open with a click in Markdown edit mode and Alt-click edits
 	await expect(wiki).toHaveCSS("text-decoration-line", "none");
 	await expect(wiki).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 	await expect(wiki).toHaveText("别名");
-	const embedLink = box.locator(".markdown-embed-file");
+	const embedLinks = box.locator(".markdown-embed-file");
+	await expect(embedLinks).toHaveCount(2);
+	const embedLink = embedLinks.first();
 	await expect(embedLink).toBeVisible();
 	await expect(embedLink).toHaveCSS("border-bottom-width", "1px");
 	const label = (link: import("@playwright/test").Locator) => link.evaluate((node) => {

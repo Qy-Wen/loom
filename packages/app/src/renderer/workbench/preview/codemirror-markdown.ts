@@ -266,6 +266,11 @@ export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLEle
 		measureViewport();
 	});
 	resize.observe(view.scrollDOM);
+	function editEmbedSource(embed: NonNullable<ReturnType<typeof embedUnderPointer>>): void {
+		const prefix = view.state.doc.sliceString(embed.from, embed.from + 3) === "![[" ? 3 : 2;
+		view.dispatch({ selection: { anchor: embed.from + prefix }, effects: revealEmbedSource.of(embed) });
+		view.focus();
+	}
 	function openEmbedMenu(embed: NonNullable<ReturnType<typeof embedUnderPointer>>): void {
 		const { state } = view;
 		void chooseEmbedAction(state.readOnly, true).then((action) => {
@@ -276,7 +281,8 @@ export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLEle
 			}
 			if (view.state.readOnly || view.state.field(editingEmbed, false) === undefined) return;
 			if (action === "edit_embed") {
-				view.dispatch({ selection: { anchor: embed.from + 3 }, effects: revealEmbedSource.of(embed) });
+				editEmbedSource(embed);
+				return;
 			} else if (action === "remove_embed") {
 				view.dispatch({
 					changes: { from: embed.from, to: embed.to },
@@ -289,6 +295,13 @@ export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLEle
 			view.focus();
 		}).catch(() => undefined);
 	}
+	view.contentDOM.addEventListener("mousedown", (event) => {
+		if (!event.altKey || event.button !== 0 || view.state.readOnly || !(event.target instanceof Element)) return;
+		const embed = embedUnderPointer(view, event.target);
+		if (!embed) return;
+		event.preventDefault();
+		editEmbedSource(embed);
+	});
 	view.contentDOM.addEventListener("keydown", (event) => {
 		// Let the IME confirm its candidate before CodeMirror handles Enter as a menu selection.
 		if (event.key === "Enter" && isImeComposing(event) && completionStatus(view.state)) event.stopImmediatePropagation();

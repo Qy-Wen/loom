@@ -13,7 +13,7 @@ function wikiReference(path: string): string | undefined {
 
 export function markdownEmbedLayout(type: AssetType, path?: string): "inline" | "block" | undefined {
 	if (type === "image") return "inline";
-	// These embeds use wiki syntax. Images also support standard Markdown syntax.
+	// The insert and drop commands use wiki syntax for block embeds.
 	if ((type === "audio" || type === "video" || (path && (isMarkdownFile(path) || isHtmlFile(path) || isCanvasFile(path)))) &&
 		(path === undefined || wikiReference(path))) return "block";
 }

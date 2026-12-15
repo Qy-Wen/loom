@@ -636,6 +636,62 @@ test("wide and tall HTML embeds scale to the Markdown width and grow with their 
 	expect(await inPreview(guest, "scrollY")).toBe(0);
 });
 
+test("native Markdown library embeds share wiki preview controls and layout", async ({ loomPage: page, electronApp }) => {
+	test.skip(!electronApp, "isolated Electron required");
+	const root = await libraryPath(page);
+	const media = new URL("../../core/tests/fixtures/media/", import.meta.url);
+	await Promise.all([
+		copyFile(new URL("still.png", media), join(root, "cover.png")),
+		copyFile(new URL("clip.mp4", media), join(root, "demo.mp4")),
+		writeFile(join(root, "demo.html"), "<!doctype html><h1>Interactive HTML preview</h1>"),
+		writeFile(join(root, "guide.md"), "# Guide\n\nIntro before section\n\n## Details\n\nEmbedded chapter\n\n## More\n\nAfter section"),
+		writeFile(join(root, "board.canvas"), JSON.stringify({
+			nodes: [{ id: "card", type: "text", text: "Canvas card", x: 0, y: 0, width: 200, height: 80 }],
+			edges: [],
+		})),
+		writeFile(join(root, "commands.md"), [
+			"![Cover](./cover.png)",
+			"![[cover.png|Wiki cover]]",
+			"![Video][movie]",
+			"![Site](./demo.html)",
+			"![Chapter](./guide.md#Details)",
+			"![Board][board]",
+			"| Preview |\n| --- |\n| ![Table video][movie] |",
+			"[movie]: ./demo.mp4\n[board]: ./board.canvas",
+		].join("\n\n")),
+	]);
+	await openNote(page);
+	const editor = page.getByRole("textbox", { name: "Edit commands.md", exact: true });
+	const embed = (name: string) => editor.locator(".cm-wiki-embed").filter({ has: page.getByRole("link", { name, exact: true }) });
+	for (const name of ["Cover", "Wiki cover"]) {
+		await expect(embed(name).locator(".markdown-embed-media")).toBeVisible();
+		await expect(embed(name).getByRole("img", { name, exact: true })).toBeVisible();
+	}
+	await embed("Cover").getByRole("img").click({ modifiers: ["Alt"] });
+	await expect(editor).toContainText("![Cover](./cover.png)");
+	await expect(embed("Cover")).toHaveCount(0);
+	await editor.press("Escape");
+	await expect(embed("Cover").getByRole("img")).toBeVisible();
+
+	await expect(embed("Video").locator("video")).toHaveAttribute("controls", "");
+	const html = embed("Site").locator("webview");
+	await expect.poll(() => inPreview(html, 'document.querySelector("h1")?.textContent'), {
+		timeout: HTML_PREVIEW_LOAD_TIMEOUT,
+	}).toBe("Interactive HTML preview");
+	const chapter = embed("Chapter").locator(".markdown-note-embed-content");
+	await expect(chapter).toContainText("Embedded chapter");
+	await expect(chapter).not.toContainText("Intro before section");
+	await expect(chapter).not.toContainText("After section");
+	await editor.press("ControlOrMeta+End");
+	await expect(embed("Board").locator(".markdown-canvas-embed-content")).toContainText("Canvas card");
+	const table = editor.locator(".cm-live-table");
+	await expect(table.getByRole("link", { name: "Table video", exact: true })).toBeVisible();
+	await expect(table.locator("video")).toHaveCount(0);
+
+	await page.getByRole("button", { name: "Reading mode", exact: true }).click();
+	await expect(embed("Chapter").locator(".markdown-note-embed-content")).toContainText("Embedded chapter");
+});
+
 test("wiki embeds play media, open files and reveal only the chosen source", async ({ loomPage: page, electronApp }) => {
 	test.skip(!electronApp, "isolated Electron required");
 	const root = await libraryPath(page);
