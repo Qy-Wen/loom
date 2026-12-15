@@ -6,7 +6,7 @@ import { SessionBar } from "./session-bar.tsx";
 import { SessionChat } from "./session-chat.tsx";
 import { useSessions } from "./use-sessions.ts";
 import { AgentPermissionProvider } from "./agent-permission.tsx";
-import { AssetOpenProvider, LibraryAssetsProvider } from "./asset-open.tsx";
+import { AssetOpenProvider, LibraryAssetsProvider, type OpenAsset } from "./asset-open.tsx";
 import { setCommandAllows } from "./command-allows.ts";
 import type { AgentEndpoint } from "../../shared/ipc.ts";
 import { isImeComposing } from "../components/ime-composition.ts";
@@ -16,7 +16,7 @@ interface AgentPanelProps {
 	libraryRoot: string | null;
 	assets: Asset[];
 	folders: string[];
-	onOpenAsset: (assetId: string) => void;
+	onOpenAsset: OpenAsset;
 	onOpenFolder: (path: string) => void;
 	composerAttach: ComposerReference | null;
 	onComposerAttachApplied: () => void;

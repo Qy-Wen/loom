@@ -13,6 +13,7 @@ import type {
 } from "@loom/core";
 import type { LoomTool, LoomToolResult } from "@loom/agent";
 import { withAssetReferenceLink } from "@loom/agent/asset-reference";
+import { supportsSourceLineReferences } from "../../shared/text-file.ts";
 
 interface InspectAssetArgs {
 	assetId: string;
@@ -52,7 +53,7 @@ export function createAssetTools(core: LocalCore, options: AssetToolOptions): Lo
 			execute: async (rawArgs, signal) => {
 				const args = validateSearchArgs(rawArgs, "search_assets");
 				const result = await core.searchAssets(args, signal);
-				const assets = result.assets.map(withAssetReferenceLink);
+				const assets = result.assets.map((asset) => withAssetReferenceLink(asset));
 				return {
 					content: JSON.stringify({ total: result.total, assets }),
 					data: { ...result, assets },
@@ -66,7 +67,7 @@ export function createAssetTools(core: LocalCore, options: AssetToolOptions): Lo
 				"It only sees files that have been indexed (embed_asset): .md/.txt/.csv/.json files and described images, videos, and audio. " +
 				"A file that is not indexed cannot appear; use search_assets for it. " +
 				"Full-text and vector matches are fused, then an optional Rerank model reorders the passages. Each file appears once with its best passage. " +
-				"Returns asset IDs and copy-ready referenceLink values with the matching passage (and its parent passage for context), plus indexedCount, the number of searchable files. " +
+				"Returns asset IDs and copy-ready referenceLink values with the matching passage (and its parent passage for context). Links can point to the passage's original line range. Includes indexedCount, the number of searchable files. " +
 				"If indexedCount is 0 or small, tell the user that few files are indexed, fall back to search_assets, or index files first. " +
 				"Type and property filters apply. A query is required.",
 			parameters: { ...searchParameters("What to look for. Words that appear in the passage, or a description of its meaning."), required: ["query"] },
@@ -88,7 +89,8 @@ export function createAssetTools(core: LocalCore, options: AssetToolOptions): Lo
 						rerank = undefined;
 					}
 					const result = await core.deepSearchAssets(query, provider, rerank, jobSignal);
-					const assets = result.assets.map(withAssetReferenceLink);
+					const assets = result.assets.map((asset) => withAssetReferenceLink(asset,
+						supportsSourceLineReferences(asset.filename, asset.size) ? asset.passageLines : undefined));
 					return {
 						content: JSON.stringify({ total: result.total, indexedCount: result.indexedCount, assets }),
 						data: { ...result, assets },

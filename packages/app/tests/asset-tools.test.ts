@@ -6,6 +6,7 @@ import { test } from "node:test";
 import { LocalCore } from "@loom/core";
 import type { LoomToolResult } from "@loom/agent";
 import { createAssetTools } from "../src/main/tools/asset-tools.ts";
+import { createLibraryTools } from "../src/main/tools/library-tools.ts";
 
 test("asset tools return structured safe results", async () => {
 	const root = await mkdtemp(join(tmpdir(), "loom-asset-tools-"));
@@ -114,6 +115,44 @@ test("asset tools return structured safe results", async () => {
 
 		await assert.rejects(Promise.resolve().then(() => search.execute({ type: "invalid" })), /supported asset type/);
 		await assert.rejects(Promise.resolve().then(() => inspect.execute({ assetId: "" })), /non-empty string/);
+	} finally {
+		await core.close();
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("text citations use the original line range and keep file links for transformed passages", async () => {
+	const root = await mkdtemp(join(tmpdir(), "loom-text-citations-"));
+	const core = new LocalCore();
+	try {
+		const heading = `# ${"filler ".repeat(600)}`;
+		await writeFile(join(root, "note.md"), `${heading}\r\n\r\nAmber passage\r\nSecond line\r\n`);
+		await writeFile(join(root, "note.csv"), "color\r\namber\r\n");
+		const { assets } = await core.openLibrary(root);
+		const note = assets.find((asset) => asset.filename === "note.md")!;
+		const csv = assets.find((asset) => asset.filename === "note.csv")!;
+		const provider = { modelId: "test-embed", embed: async (texts: string[]) => texts.map(() => [1, 0]) };
+		const tools = createAssetTools(core, {
+			embedAsset: (assetId) => core.embedTextAsset(assetId, provider),
+			describeImage: async () => { throw new Error("unused"); },
+			describeVideo: async () => { throw new Error("unused"); },
+			describeAudio: async () => { throw new Error("unused"); },
+		});
+		for (const asset of assets) assert.equal((await core.embedTextAsset(asset.assetId, provider)).status, "ready");
+		const deep = tools.find((tool) => tool.name === "deep_search_assets")!;
+		const result = await deep.execute({ query: "amber" }) as LoomToolResult;
+		const matches = (result.data as { assets: Array<{ assetId: string; passageLines?: unknown; referenceLink: string }> }).assets;
+		const link = `[note.md](#loom-asset:${note.assetId}?lines=3-4)`;
+		assert.equal(matches.find((item) => item.assetId === note.assetId)?.referenceLink, link);
+		assert.deepEqual(matches.find((item) => item.assetId === note.assetId)?.passageLines, { startLine: 3, endLine: 4 });
+		assert.equal(matches.find((item) => item.assetId === csv.assetId)?.referenceLink, `[note.csv](#loom-asset:${csv.assetId})`);
+
+		const read = createLibraryTools(core).find((tool) => tool.name === "read_asset")!;
+		const readResult = await read.execute({ assetId: note.assetId, offset: 3, limit: 10 }) as LoomToolResult;
+		assert.equal((readResult.data as { referenceLink: string }).referenceLink, link);
+		assert.equal((readResult.data as { text: string }).text, "Amber passage\nSecond line");
+		const pastEnd = await read.execute({ assetId: note.assetId, offset: 5 }) as LoomToolResult;
+		assert.equal((pastEnd.data as { referenceLink: string }).referenceLink, `[note.md](#loom-asset:${note.assetId})`);
 	} finally {
 		await core.close();
 		await rm(root, { recursive: true, force: true });

@@ -64,6 +64,7 @@ test("deep search: full text alone returns the matching passage", () => withLibr
 	assert.equal(result.total, 1);
 	assert.equal(result.assets[0]?.assetId, soupId);
 	assert.match(result.assets[0]?.passage ?? "", /Tomato soup/);
+	assert.deepEqual(result.assets[0]?.passageLines, { startLine: 1, endLine: 1 });
 	assert.ok(result.assets[0]?.chunkId);
 	assert.ok((result.assets[0]?.score ?? 0) > 0);
 }));
@@ -74,6 +75,7 @@ test("deep search: a vector-only match returns the child passage and its parent"
 	assert.equal(result.assets[0]?.assetId, riverId);
 	assert.match(result.assets[0]?.passage ?? "", /bicycle/);
 	assert.match(result.assets[0]?.parentPassage ?? "", /bicycle/);
+	assert.deepEqual(result.assets[0]?.passageLines, { startLine: 1, endLine: 1 });
 }));
 
 test("deep search: RRF fuses full text and vectors; property filters stay AND", () => withLibrary(async ({ core, riverId, soupId }) => {

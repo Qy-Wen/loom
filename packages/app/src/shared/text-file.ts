@@ -15,6 +15,10 @@ export interface OpenTextDocument {
 
 export const TEXT_FILE_EDIT_LIMIT_BYTES = 10 * 1024 * 1024;
 
+export function supportsSourceLineReferences(filename: string, size: number): boolean {
+	return /\.md$/i.test(filename) || (/\.txt$/i.test(filename) && size <= TEXT_FILE_EDIT_LIMIT_BYTES);
+}
+
 export function isHtmlFile(path: string): boolean {
 	return /\.html?$/i.test(path);
 }

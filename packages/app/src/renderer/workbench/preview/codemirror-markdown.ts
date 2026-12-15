@@ -4,7 +4,7 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
 import { openSearchPanel, search, searchKeymap, searchPanelOpen } from "@codemirror/search";
 import { Annotation, Compartment, EditorState, type Extension, type Text } from "@codemirror/state";
-import { drawSelection, EditorView, keymap, panels } from "@codemirror/view";
+import { drawSelection, EditorView, keymap, lineNumbers, panels } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
 import type { Asset } from "@loom/core";
 import { liveCodeCopyTheme } from "./live-code-copy.ts";
@@ -25,7 +25,16 @@ import type { Messages } from "../../../shared/locale.ts";
 import type { MarkdownDefaultFoldLevel, MarkdownTextSelection } from "../../../shared/markdown-file.ts";
 
 export type MarkdownMode = "edit" | "read" | "source";
+export type MarkdownEditorMode = MarkdownMode | "read-source";
 const replaceText = Annotation.define<boolean>();
+
+function sourceMode(mode: MarkdownEditorMode): boolean {
+	return mode === "source" || mode === "read-source";
+}
+
+function readOnlyMode(mode: MarkdownEditorMode): boolean {
+	return mode === "read" || mode === "read-source";
+}
 
 function markdownTextSelection(state: EditorState): MarkdownTextSelection | undefined {
 	const { from, to, empty } = state.selection.main;
@@ -86,6 +95,9 @@ const theme = EditorView.theme({
 	".cm-content": { minWidth: 0, maxWidth: "700px", margin: "0 auto", padding: "0", caretColor: "var(--lm-text-primary)" },
 	".cm-line": { padding: 0 },
 	"&.cm-markdown-source .cm-scroller": { fontFamily: "var(--lm-font-mono)" },
+	".cm-gutters": {
+		backgroundColor: "var(--lm-surface-raised)", color: "var(--lm-text-muted)", border: "none", marginInlineEnd: "24px",
+	},
 	"&.cm-markdown-read .cm-content": { caretColor: "transparent" },
 	// Hide the layer, not individual cursors: CodeMirror's focused-cursor rule has higher specificity.
 	"&.cm-markdown-read .cm-cursorLayer": { display: "none" },
@@ -136,7 +148,7 @@ export interface MarkdownEditor {
 	/** Replace the whole text without reporting it as a user edit. */
 	setText(text: string): void;
 	/** Switch in place, preserving the document, history, selection and scroll position. */
-	setMode(mode: MarkdownMode): void;
+	setMode(mode: MarkdownEditorMode): void;
 	find(): void;
 	insert(): void;
 	scrollToHeading(anchor: string): void;
@@ -144,7 +156,7 @@ export interface MarkdownEditor {
 	destroy(): void;
 }
 
-export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLElement, text: string, events: MarkdownEditorEvents, label: string, library: LiveLibrary, labels: MarkdownEditorLabels, host: MarkdownEditorHost, initialMode: MarkdownMode = "edit"): MarkdownEditor {
+export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLElement, text: string, events: MarkdownEditorEvents, label: string, library: LiveLibrary, labels: MarkdownEditorLabels, host: MarkdownEditorHost, initialMode: MarkdownEditorMode = "edit"): MarkdownEditor {
 	let replacing = false;
 	let mode = initialMode;
 	const rendering = new Compartment();
@@ -160,12 +172,16 @@ export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLEle
 		canCopy: false,
 		formats: {},
 	});
-	const modeAccess = (next: MarkdownMode): Extension => [
-		EditorState.readOnly.of(next === "read"),
-		EditorView.editable.of(next !== "read"),
-		EditorView.contentAttributes.of({ "aria-readonly": String(next === "read"), tabindex: "0" }),
-		EditorView.editorAttributes.of({ class: `cm-markdown-${next}` }),
-	];
+	const modeAccess = (next: MarkdownEditorMode): Extension => {
+		const readOnly = readOnlyMode(next);
+		return [
+			EditorState.readOnly.of(readOnly),
+			EditorView.editable.of(!readOnly),
+			EditorView.contentAttributes.of({ "aria-readonly": String(readOnly), tabindex: "0" }),
+			EditorView.editorAttributes.of({ class: next === "read-source" ? "cm-markdown-read cm-markdown-source" : `cm-markdown-${next}` }),
+			sourceMode(next) ? lineNumbers() : [],
+		];
+	};
 	// The tables call back into the editor they are drawn in, which does not exist until the extensions are built.
 	let view: EditorView;
 	const extensions: Extension[] = [
@@ -187,7 +203,7 @@ export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLEle
 			clipboard: host.clipboard,
 			labels,
 		}),
-		rendering.of(mode === "source" ? [] : rendered),
+		rendering.of(sourceMode(mode) ? [] : rendered),
 		access.of(modeAccess(mode)),
 		// readOnly protects commands; this also protects widget and clipboard transactions. External reloads are allowed.
 		EditorState.transactionFilter.of((transaction) => transaction.docChanged && transaction.startState.readOnly && !transaction.annotation(replaceText) ? [] : transaction),
@@ -361,11 +377,11 @@ export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLEle
 			closeCompletion(view);
 			const hadCellFocus = leaveCell(view);
 			const effects = [access.reconfigure(modeAccess(next))];
-			if ((next === "source") !== (mode === "source")) effects.push(rendering.reconfigure(next === "source" ? [] : rendered));
+			if (sourceMode(next) !== sourceMode(mode)) effects.push(rendering.reconfigure(sourceMode(next) ? [] : rendered));
 			mode = next;
 			view.dispatch({ effects: [...effects, scroll] });
-			if (hadCellFocus && mode !== "read") view.focus();
-			if (mode !== "source") view.dispatch({ effects: setFocused.of(view.hasFocus) });
+			if (hadCellFocus && !readOnlyMode(mode)) view.focus();
+			if (!sourceMode(mode)) view.dispatch({ effects: setFocused.of(view.hasFocus) });
 			// Restore the anchor before the new layout can paint at the old scroll offset.
 			measureViewport();
 		},

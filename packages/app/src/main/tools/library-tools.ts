@@ -2,7 +2,9 @@ import { createReadStream } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { basename, extname } from "node:path";
 import type { LocalCore } from "@loom/core";
+import { withAssetReferenceLink } from "@loom/agent/asset-reference";
 import { jsonToolResult, type LoomTool } from "@loom/agent/tools";
+import { supportsSourceLineReferences } from "../../shared/text-file.ts";
 
 const string = { type: "string", minLength: 1 };
 const folder = { type: "string", description: "Library-relative folder; empty string means the library root." };
@@ -16,7 +18,7 @@ export function createLibraryTools(core: LocalCore): LoomTool[] {
 			execute: async () => { const snapshot = await core.getLibrarySnapshot(); const rootPath = await root(); return jsonToolResult({ libraryId: rootPath, name: basename(rootPath), rootPath, folders: snapshot.folders, capabilities: ["search", "read", "organize", "metadata", "media", "canvas"] }); },
 		},
 		{
-			name: "read_asset", description: "Read a text asset by ID (1-based line offset, default 200 lines, at most 50 KiB UTF-8). Read supported static images up to 5 MiB, or an image/video thumbnail. GIF and large images use a static thumbnail. Audio and whole videos are not returned. Text input is limited to 32 MiB.",
+			name: "read_asset", description: "Read a text asset by ID (1-based line offset, default 200 lines, at most 50 KiB UTF-8). Returns a copy-ready referenceLink to the returned lines when supported, or to the whole file. Read supported static images up to 5 MiB, or an image/video thumbnail. GIF and large images use a static thumbnail. Audio and whole videos are not returned. Text input is limited to 32 MiB.",
 			parameters: schema({ assetId: string, view: { type: "string", enum: ["content", "thumbnail"] }, offset: { type: "integer", minimum: 1 }, limit: { type: "integer", minimum: 1, maximum: 2000 } }, ["assetId"]),
 			execute: async (raw, signal) => {
 				const { assetId, view = "content", offset = 1, limit = 200 } = raw as { assetId: string; view?: string; offset?: number; limit?: number };
@@ -26,7 +28,8 @@ export function createLibraryTools(core: LocalCore): LoomTool[] {
 				if (!source) throw new Error("Asset not found");
 				if (asset.type === "text" && view === "content") {
 					const path = source;
-					if ((await stat(path)).size > 32 * 1024 * 1024) throw new Error("Text input exceeds 32 MiB");
+					const { size } = await stat(path);
+					if (size > 32 * 1024 * 1024) throw new Error("Text input exceeds 32 MiB");
 					const lines: string[] = []; let line = 1; let bytes = 0; let pending = ""; let truncated = false;
 					const stream = createReadStream(path, { encoding: "utf8", signal, highWaterMark: 16 * 1024 });
 					const append = (text: string) => {
@@ -34,18 +37,30 @@ export function createLibraryTools(core: LocalCore): LoomTool[] {
 						const size = Buffer.byteLength(text) + 1;
 						if (size > 50 * 1024 && lines.length === 0) throw new Error("A text line exceeds 50 KiB");
 						if (lines.length >= limit || bytes + size > 50 * 1024) { truncated = true; return false; }
-						lines.push(text.replace(/\r$/, "")); bytes += size; return true;
+						lines.push(text); bytes += size; return true;
 					};
 					try {
 						outer: for await (const chunk of stream) {
 							pending += chunk;
 							let newline: number;
-							while ((newline = pending.indexOf("\n")) >= 0) { const text = pending.slice(0, newline); pending = pending.slice(newline + 1); if (!append(text)) break outer; }
+							while ((newline = pending.search(/[\r\n]/)) >= 0) {
+								if (pending[newline] === "\r" && newline === pending.length - 1) break;
+								const separatorLength = pending.startsWith("\r\n", newline) ? 2 : 1;
+								const text = pending.slice(0, newline);
+								pending = pending.slice(newline + separatorLength);
+								if (!append(text)) break outer;
+							}
 							if (pending.length > 50 * 1024) throw new Error("A text line exceeds 50 KiB; use a smaller source file");
 						}
-						if (!truncated && pending) append(pending);
+						if (!truncated && pending) append(pending.replace(/\r$/, ""));
 					} finally { stream.destroy(); }
-					return jsonToolResult({ assetId, offset, lines: lines.length, text: lines.join("\n"), truncated, ...(truncated ? { nextOffset: offset + lines.length } : {}) });
+					const range = lines.length && supportsSourceLineReferences(asset.filename, size)
+						? { startLine: offset, endLine: offset + lines.length - 1 } : undefined;
+					return jsonToolResult({
+						...withAssetReferenceLink({ assetId, relativePath: asset.relativePath }, range),
+						offset, lines: lines.length, text: lines.join("\n"), truncated,
+						...(truncated ? { nextOffset: offset + lines.length } : {}),
+					});
 				}
 				if (asset.type !== "image" && asset.type !== "video") throw new Error("Only text, images, and video thumbnails can be read");
 				const direct = view === "content" && asset.type === "image" && asset.size <= 5 * 1024 * 1024 && /\.(png|jpe?g|webp)$/i.test(asset.filename);

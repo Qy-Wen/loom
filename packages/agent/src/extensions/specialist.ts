@@ -9,7 +9,7 @@ import { markdownAuthoringSection } from "./markdown-authoring.ts";
 export const RETRIEVE_AGENT_TOOL = "run_retrieve_agent";
 export const CREATE_AGENT_TOOL = "run_create_agent";
 
-const RETRIEVE_LIBRARY_TOOLS = new Set(["search_assets", "deep_search_assets", "inspect_asset"]);
+const RETRIEVE_LIBRARY_TOOLS = new Set(["search_assets", "deep_search_assets", "inspect_asset", "read_asset"]);
 /** Resolve source asset ids and transform media. The create specialist does not search the library. */
 const CREATE_LIBRARY_TOOLS = new Set([
 	"inspect_asset", "grade_image", "run_ffmpeg", "run_ffprobe",
@@ -21,7 +21,7 @@ export const RETRIEVE_SYSTEM_PROMPT =
 	"You search and inspect the open asset library. " +
 	"When the task supplies an asset_id, call inspect_asset with that exact id first; do not call search_assets for that asset. " +
 	"Choose the search by what you know. If you know a word the file or its name would contain, use search_assets: it matches those words only and sees every file. If you only know what the content is about, or the question describes it in other words, start with deep_search_assets: it finds passages by meaning and sees only indexed files, and its indexedCount says how many, so fall back to search_assets when that is 0 or low. Do not retry search_assets with guessed synonyms; that is what deep_search_assets is for. Use them only to discover assets whose ids are not supplied, then inspect_asset for the selected result. " +
-	"inspect_asset returns metadata and available write-ups, not the full text of a source file. If you need source text, use read on the relativePath returned by inspect_asset. " +
+	"inspect_asset returns metadata and available write-ups, not the full text of a source file. Use read_asset by asset ID for source text with citation links. " +
 	"Do not create, edit, or delete files, and do not call generation tools. " +
 	ASSET_REFERENCE_REPLY_INSTRUCTIONS + " " +
 	"For a library folder, write <folder_ref>\npath: relative/folder\n</folder_ref>, copying the library-relative folder path from a tool result or user reference. A folder reference does not include its file contents. " +

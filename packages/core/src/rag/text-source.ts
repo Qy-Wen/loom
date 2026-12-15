@@ -1,4 +1,5 @@
 import { extname } from "node:path";
+import type { SourceLineRange } from "../model/retrieval.ts";
 
 const INDEXABLE_TEXT = new Set([".md", ".txt", ".csv", ".json"]);
 
@@ -24,6 +25,15 @@ export function textToMarkdown(filename: string, text: string, truncated = false
 	if (extension === ".csv") return csvToMarkdown(text, truncated);
 	if (extension === ".json") return jsonToMarkdown(text);
 	return text;
+}
+
+/** Only cite a stored offset if it still points at the indexed text. */
+export function originalPassageLines(source: string, offset: number, passage: string): SourceLineRange | undefined {
+	if (!passage.trim() || !source.startsWith(passage, offset)) return;
+	const lineBreaks = /\r\n|\r|\n/g;
+	const startLine = 1 + (source.slice(0, offset).match(lineBreaks)?.length ?? 0);
+	const endLine = startLine + (passage.trimEnd().match(lineBreaks)?.length ?? 0);
+	return { startLine, endLine };
 }
 
 export function csvToMarkdown(text: string, truncated = false): string {

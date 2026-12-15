@@ -7,7 +7,7 @@ import { isHtmlFile, isPlainTextFile } from "../../../shared/text-file.ts";
 import { useLocale } from "../../locale.tsx";
 import { assetPreviewUrl, extensionOf } from "../../assets/asset-utils.ts";
 import { isGradeableImage, isGradeableVideo } from "@loom/core/grade";
-import type { RegisterMarkdownHistory } from "../asset-history.ts";
+import type { RegisterDocumentHistory } from "../asset-history.ts";
 import type { WorkbenchDocuments } from "../documents.ts";
 import type { DocumentTabPositions } from "./document-tab-position.ts";
 import { DeleteButton } from "./delete-button.tsx";
@@ -69,7 +69,7 @@ export function AssetPreview({
 	onGraded,
 	onOpenAsset,
 	onAddToChat,
-	registerMarkdown,
+	registerDocument,
 	documentPositions,
 	gradeHost = null,
 	outlineHost = null,
@@ -88,7 +88,7 @@ export function AssetPreview({
 	/** Follows a Markdown reference to a file or heading. */
 	onOpenAsset?: (assetId: string, heading?: string) => void;
 	onAddToChat?: (selection: TextSelectionAttachment) => void;
-	registerMarkdown?: RegisterMarkdownHistory;
+	registerDocument?: RegisterDocumentHistory;
 	documentPositions?: DocumentTabPositions;
 	gradeHost?: HTMLElement | null;
 	outlineHost?: HTMLElement | null;
@@ -159,7 +159,7 @@ export function AssetPreview({
 			<Suspense fallback={<div className="preview-loading" role="status">{t.preview.loadingText}</div>}>
 				<MarkdownEditor asset={asset} assets={assets} documents={documents}
 					favorite={favorite} onToggleFavorite={onToggleFavorite} onOpenAsset={onOpenAsset} onAddToChat={onAddToChat}
-					registerMarkdown={registerMarkdown} documentPositions={documentPositions} outlineHost={outlineHost} />
+					registerDocument={registerDocument} documentPositions={documentPositions} outlineHost={outlineHost} />
 			</Suspense>
 		);
 	}
@@ -168,7 +168,8 @@ export function AssetPreview({
 		return (
 			<Suspense fallback={<div className="preview-loading" role="status">{t.common.loading}</div>}>
 				<TextWorkbench key={html ? "html" : "text"} asset={asset} html={html} documents={documents}
-					favorite={favorite} onToggleFavorite={onToggleFavorite} documentPositions={documentPositions} />
+					favorite={favorite} onToggleFavorite={onToggleFavorite} documentPositions={documentPositions}
+					registerDocument={extension === ".txt" ? registerDocument : undefined} />
 			</Suspense>
 		);
 	}

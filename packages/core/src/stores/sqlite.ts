@@ -711,6 +711,7 @@ export class SqliteMetadataStore implements MetadataStore {
 				c.chunk_id AS chunkId,
 				c.asset_id AS assetId,
 				c.parent_id AS parentId,
+				c.start_offset AS startOffset,
 				c.text AS text,
 				p.text AS parentText
 			FROM chunks_fts
@@ -723,6 +724,7 @@ export class SqliteMetadataStore implements MetadataStore {
 			chunkId: string;
 			assetId: string;
 			parentId: string | null;
+			startOffset: number;
 			text: string;
 			parentText: string | null;
 		}>;
@@ -730,6 +732,7 @@ export class SqliteMetadataStore implements MetadataStore {
 			chunkId: row.chunkId,
 			assetId: row.assetId,
 			parentId: row.parentId,
+			startOffset: row.startOffset,
 			text: row.text,
 			parentText: row.parentText ?? undefined,
 		}));
@@ -756,6 +759,7 @@ export class SqliteMetadataStore implements MetadataStore {
 				c.chunk_id AS chunkId,
 				c.asset_id AS assetId,
 				c.parent_id AS parentId,
+				c.start_offset AS startOffset,
 				c.text AS text,
 				p.text AS parentText,
 				vec_distance_cosine(c.embedding, ?) AS dist
@@ -770,6 +774,7 @@ export class SqliteMetadataStore implements MetadataStore {
 			chunkId: string;
 			assetId: string;
 			parentId: string | null;
+			startOffset: number;
 			text: string;
 			parentText: string | null;
 			dist: number;
@@ -778,6 +783,7 @@ export class SqliteMetadataStore implements MetadataStore {
 			chunkId: row.chunkId,
 			assetId: row.assetId,
 			parentId: row.parentId,
+			startOffset: row.startOffset,
 			text: row.text,
 			parentText: row.parentText ?? undefined,
 		}));
@@ -789,6 +795,7 @@ export class SqliteMetadataStore implements MetadataStore {
 				c.chunk_id AS chunkId,
 				c.asset_id AS assetId,
 				c.parent_id AS parentId,
+				c.start_offset AS startOffset,
 				c.text AS text,
 				c.embedding AS embedding,
 				p.text AS parentText
@@ -799,6 +806,7 @@ export class SqliteMetadataStore implements MetadataStore {
 			chunkId: string;
 			assetId: string;
 			parentId: string | null;
+			startOffset: number;
 			text: string;
 			embedding: Buffer;
 			parentText: string | null;
@@ -810,6 +818,7 @@ export class SqliteMetadataStore implements MetadataStore {
 				chunkId: row.chunkId,
 				assetId: row.assetId,
 				parentId: row.parentId,
+				startOffset: row.startOffset,
 				text: row.text,
 				parentText: row.parentText ?? undefined,
 				distance: cosineDistance(vector, embedding),

@@ -13,7 +13,7 @@ import type { Asset, LibraryChange, LibrarySnapshot } from "./model/asset.ts";
 import { isReferenceRelationId, type AssetRelation } from "./model/relation.ts";
 import type { AssetEnrichment } from "./model/enrichment.ts";
 import type { ChunkHit } from "./model/hybrid.ts";
-import type { EmbeddingProvider, TextEmbedStatus } from "./model/text-embed.ts";
+import { TEXT_INDEX_LIMIT, type EmbeddingProvider, type TextEmbedStatus } from "./model/text-embed.ts";
 import type { RerankProvider } from "./model/rerank.ts";
 import type { ImageVlmProvider, ImageVlmStatus } from "./model/image-vlm.ts";
 import type { VideoVlmProvider, VideoVlmStatus } from "./model/video-vlm.ts";
@@ -25,7 +25,8 @@ import { VideoVlmService } from "./rag/video-vlm.ts";
 import { prepareAudioForModel } from "./rag/audio-prepare.ts";
 import { prepareImageForModel } from "./rag/image-prepare.ts";
 import { AudioWriteupService } from "./rag/audio-writeup.ts";
-import { TextEmbedService, type EmbedOptions } from "./rag/service.ts";
+import { readTextHead, TextEmbedService, type EmbedOptions } from "./rag/service.ts";
+import { originalPassageLines } from "./rag/text-source.ts";
 import type {
 	AssetPropertyValue,
 	PropertyDefinition,
@@ -44,6 +45,7 @@ import {
 	type AssetSearchQuery,
 	type AssetSearchResult,
 	type DeepSearchResult,
+	type SourceLineRange,
 } from "./model/retrieval.ts";
 import { matchesPropertyFilters } from "./retrieval/filter.ts";
 import { bestChunkPerFile, fuseChunks } from "./retrieval/deep.ts";
@@ -413,7 +415,7 @@ export class LocalCore {
 				this.nearestChildrenForQuery(textQuery, provider, jobSignal),
 			]);
 			const fused = bestChunkPerFile(fuseChunks(fullText, vector, view.passes));
-			const matches: AssetSearchItem[] = [];
+			const matches: Array<AssetSearchItem & { hit: ChunkHit }> = [];
 			for (const { hit, score } of fused) {
 				const asset = view.assetsById.get(hit.assetId);
 				if (!asset) continue;
@@ -423,11 +425,30 @@ export class LocalCore {
 					passage: hit.text,
 					parentPassage: hit.parentText,
 					chunkId: hit.chunkId,
+					hit,
 				});
 			}
 			const ranked = await this.rerankMatches(textQuery, matches, rerank, jobSignal);
-			return { kind: "asset_list", assets: ranked.slice(0, view.limit), total: ranked.length, indexedCount };
+			const assets: AssetSearchItem[] = [];
+			for (const { hit, ...item } of ranked.slice(0, view.limit)) {
+				const passageLines = await this.indexedPassageLines(item, hit, jobSignal);
+				assets.push(passageLines ? { ...item, passageLines } : item);
+			}
+			return { kind: "asset_list", assets, total: ranked.length, indexedCount };
 		}, signal);
+	}
+
+	private async indexedPassageLines(item: AssetSearchItem, hit: ChunkHit, signal: AbortSignal): Promise<SourceLineRange | undefined> {
+		if (!/\.(md|txt)$/i.test(item.filename)) return;
+		try {
+			const path = await this.getAssetFilePath(item.assetId);
+			if (!path) return;
+			const { text } = await readTextHead(path, TEXT_INDEX_LIMIT, signal);
+			return originalPassageLines(text, hit.startOffset, hit.text);
+		} catch {
+			signal.throwIfAborted();
+			// The original file may have moved or been removed since the indexed match.
+		}
 	}
 
 	/** Library listing, property lookup, and the type/property filter shared by both searches. */
@@ -494,12 +515,12 @@ export class LocalCore {
 		return { assetsById, propertiesOf, passes, limit, list };
 	}
 
-	private async rerankMatches(
+	private async rerankMatches<T extends AssetSearchItem>(
 		query: string,
-		matches: AssetSearchItem[],
+		matches: T[],
 		rerank?: RerankProvider,
 		signal?: AbortSignal,
-	): Promise<AssetSearchItem[]> {
+	): Promise<T[]> {
 		if (!rerank || matches.length < 2) return matches;
 		const documents = matches.map((hit) => hit.passage ?? hit.parentPassage ?? hit.filename);
 		try {

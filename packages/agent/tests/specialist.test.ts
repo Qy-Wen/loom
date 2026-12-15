@@ -14,13 +14,13 @@ import { partitionLibraryTools, specialistDescription, specialistUserMessage, RE
 const call = (name: string, args = {}) => answer(fauxToolCall(name, args), { stopReason: "toolUse" });
 
 test("parent shares retrieval and MCP tools with the corresponding specialists", () => {
-	const split = partitionLibraryTools(["search_assets", "deep_search_assets", "inspect_asset", "describe_image", "comfy__generate", "run_retrieve_agent"].map((name) => ({ name, description: name, parameters: Type.Object({}), execute: () => name })));
-	assert.deepEqual(split.parent.map((tool) => tool.name), ["search_assets", "deep_search_assets", "inspect_asset", "describe_image", "comfy__generate"]);
-	assert.deepEqual(split.retrieve.map((tool) => tool.name), ["search_assets", "deep_search_assets", "inspect_asset"]);
+	const split = partitionLibraryTools(["search_assets", "deep_search_assets", "inspect_asset", "read_asset", "describe_image", "comfy__generate", "run_retrieve_agent"].map((name) => ({ name, description: name, parameters: Type.Object({}), execute: () => name })));
+	assert.deepEqual(split.parent.map((tool) => tool.name), ["search_assets", "deep_search_assets", "inspect_asset", "read_asset", "describe_image", "comfy__generate"]);
+	assert.deepEqual(split.retrieve.map((tool) => tool.name), ["search_assets", "deep_search_assets", "inspect_asset", "read_asset"]);
 	assert.deepEqual(split.create.map((tool) => tool.name), ["inspect_asset", "comfy__generate"]);
 	assert.equal(specialistUserMessage(" find the dock "), "Task:\nfind the dock");
 	assert.match(RETRIEVE_SYSTEM_PROMPT, /asset_id.*inspect_asset.*exact id first; do not call search_assets/);
-	assert.match(RETRIEVE_SYSTEM_PROMPT, /read on the relativePath returned by inspect_asset/);
+	assert.match(RETRIEVE_SYSTEM_PROMPT, /Use read_asset by asset ID for source text with citation links/);
 	assert.match(RETRIEVE_SYSTEM_PROMPT, /deep_search_assets/);
 	assert.match(RETRIEVE_SYSTEM_PROMPT, /indexedCount/);
 	assert.match(RETRIEVE_SYSTEM_PROMPT, /Search does not follow relations/);

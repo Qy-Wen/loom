@@ -40,6 +40,7 @@ export type {
 	AssetSearchResult,
 	DeepSearchResult,
 	PropertyFilterOperator,
+	SourceLineRange,
 } from "./model/retrieval.ts";
 export type {
 	GradeImageArgs,

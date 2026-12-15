@@ -1,8 +1,10 @@
 import type { ChatMarkdownOptions } from "@loom/ag-ui-react/chat-view";
 import type { MarkdownLinkProps } from "@loom/ag-ui-react/markdown";
+import { parseAssetReferenceHref } from "@loom/agent/asset-reference";
 import { useMemo } from "react";
 import { prepareAssistantContent } from "../../shared/assistant-asset-refs.ts";
-import { useLibraryAssets, useLibraryFolders, useOpenReference } from "./asset-open.tsx";
+import { useLocale } from "../locale.tsx";
+import { useLibraryAssets, useLibraryFolders, useOpenAsset, useOpenReference } from "./asset-open.tsx";
 
 /** An `<asset_ref>` block links by asset id, then by path. */
 export function useAssistantAssetMarkdown(): ChatMarkdownOptions {
@@ -18,6 +20,8 @@ export function useAssistantAssetMarkdown(): ChatMarkdownOptions {
 }
 
 function AssistantAssetLink({ href, children }: MarkdownLinkProps) {
+	const { t } = useLocale();
+	const openAsset = useOpenAsset();
 	const openReference = useOpenReference();
 	const library = useLibraryAssets();
 	const folders = useLibraryFolders();
@@ -29,13 +33,15 @@ function AssistantAssetLink({ href, children }: MarkdownLinkProps) {
 	if (href?.startsWith("#loom-missing:")) {
 		return <span className="asset-path asset-path-missing">{children}</span>;
 	}
-	if (href?.startsWith("#loom-asset:")) {
-		const assetId = decodeHref(href.slice("#loom-asset:".length));
+	const reference = parseAssetReferenceHref(href);
+	if (reference) {
+		const { assetId, lines } = reference;
 		const asset = library.get(assetId);
 		if (!asset) return <span className="asset-path asset-path-missing">{children}</span>;
+		const citation = lines && `${asset.path} · ${t.chat.selectionLines(lines.startLine, lines.endLine)}`;
 		return (
-			<button type="button" className="asset-ref asset-path" data-tooltip={asset.path} onClick={() => openReference({ type: "asset_ref", assetId, path: asset.path, assetType: asset.type })}>
-				{children}
+			<button type="button" className="asset-ref asset-path" data-tooltip={citation ?? asset.path} onClick={() => openAsset(assetId, lines)}>
+				{citation ?? children}
 			</button>
 		);
 	}

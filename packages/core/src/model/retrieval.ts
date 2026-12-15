@@ -36,6 +36,12 @@ export interface AssetPropertyView {
 	value: PropertyValue;
 }
 
+/** Inclusive, 1-based line numbers in the original file. */
+export interface SourceLineRange {
+	startLine: number;
+	endLine: number;
+}
+
 /** Safe asset shape for Agent/UI consumers: never contains an absolute path. */
 export interface AssetSearchItem {
 	assetId: string;
@@ -46,6 +52,7 @@ export interface AssetSearchItem {
 	modifiedAt: number;
 	properties: AssetPropertyView[];
 	passage?: string;
+	passageLines?: SourceLineRange;
 	parentPassage?: string;
 	chunkId?: string;
 	score?: number;

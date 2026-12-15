@@ -1,8 +1,10 @@
 import { createContext, useContext, useMemo } from "react";
 import type { LoomUserAttachment } from "@loom/agent";
-import type { Asset } from "@loom/core";
+import type { Asset, SourceLineRange } from "@loom/core";
 
-const AssetOpenContext = createContext<(assetId: string) => void>(() => {});
+export type OpenAsset = (assetId: string, lines?: SourceLineRange) => void;
+
+const AssetOpenContext = createContext<OpenAsset>(() => {});
 const FolderOpenContext = createContext<(path: string) => void>(() => {});
 const LibraryFoldersContext = createContext<ReadonlySet<string>>(new Set());
 
@@ -16,14 +18,14 @@ export function AssetOpenProvider({
 	onOpenFolder,
 	children,
 }: {
-	onOpen: (assetId: string) => void;
+	onOpen: OpenAsset;
 	onOpenFolder: (path: string) => void;
 	children: React.ReactNode;
 }): React.JSX.Element {
 	return <AssetOpenContext.Provider value={onOpen}><FolderOpenContext.Provider value={onOpenFolder}>{children}</FolderOpenContext.Provider></AssetOpenContext.Provider>;
 }
 
-export function useOpenAsset(): (assetId: string) => void {
+export function useOpenAsset(): OpenAsset {
 	return useContext(AssetOpenContext);
 }
 

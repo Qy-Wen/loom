@@ -8,20 +8,21 @@ import { search, searchKeymap } from "@codemirror/search";
 import { Annotation, EditorState, Transaction, type Extension } from "@codemirror/state";
 import { drawSelection, EditorView, keymap, lineNumbers } from "@codemirror/view";
 import { tags } from "@lezer/highlight";
-import type { Asset } from "@loom/core";
+import type { Asset, SourceLineRange } from "@loom/core";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { TEXT_FILE_EDIT_LIMIT_BYTES } from "../../../shared/text-file.ts";
 import { assetPreviewUrl, extensionOf } from "../../assets/asset-utils.ts";
 import { useLocale } from "../../locale.tsx";
 import { DocumentModeButton } from "./document-mode-button.tsx";
 import type { DocumentTabPositions, TextTabPosition } from "./document-tab-position.ts";
-import { captureEditorLocation, restoreEditorLocation } from "./editor-location.ts";
+import { captureEditorLocation, restoreEditorLocation, selectSourceLines, type EditorLocation } from "./editor-location.ts";
 import { FavoriteButton } from "./favorite-button.tsx";
 import { HtmlPagePreview } from "./html-page-preview.tsx";
 import { formatJson, unescapeJson, type JsonFormatResult } from "./json-format.ts";
 import type { TextFileSave } from "./text-file-save.ts";
 import { TextPreview } from "./text-preview.tsx";
 import { useTextDocument, type WorkbenchDocuments } from "../documents.ts";
+import type { RegisterDocumentHistory } from "../asset-history.ts";
 const replaceSource = Annotation.define<boolean>();
 
 const highlight = HighlightStyle.define([
@@ -49,13 +50,14 @@ function flush(save: TextFileSave): void {
 	void save.flush().catch(() => undefined);
 }
 
-export function TextWorkbench({ asset, html: renderHtml, documents, favorite, onToggleFavorite, documentPositions }: {
+export function TextWorkbench({ asset, html: renderHtml, documents, favorite, onToggleFavorite, documentPositions, registerDocument }: {
 	asset: Asset;
 	html: boolean;
 	documents: WorkbenchDocuments;
 	favorite: boolean;
 	onToggleFavorite: () => void;
 	documentPositions?: DocumentTabPositions;
+	registerDocument?: RegisterDocumentHistory;
 }): React.JSX.Element {
 	const { t } = useLocale();
 	const { assetId, filename, size } = asset;
@@ -73,6 +75,7 @@ export function TextWorkbench({ asset, html: renderHtml, documents, favorite, on
 	const hostRef = useRef<HTMLDivElement>(null);
 	const viewRef = useRef<EditorView | null>(null);
 	const focusOnEdit = useRef(false);
+	const pendingLocation = useRef<SourceLineRange | EditorLocation | null>(null);
 
 	useLayoutEffect(() => {
 		if (!documentPositions) return;
@@ -133,12 +136,41 @@ export function TextWorkbench({ asset, html: renderHtml, documents, favorite, on
 	useEffect(() => {
 		const view = viewRef.current;
 		if (!editing || !view) return;
-		if (position.editor) restoreEditorLocation(view, position.editor);
+		const location = pendingLocation.current ?? position.editor;
+		pendingLocation.current = null;
+		if (location) {
+			if ("startLine" in location) selectSourceLines(view, location);
+			else restoreEditorLocation(view, location);
+		}
 		if (focusOnEdit.current) {
 			focusOnEdit.current = false;
 			view.focus();
 		}
 	}, [editing, position, save]);
+
+	useEffect(() => registerDocument?.(assetId, {
+		capture: () => {
+			const view = viewRef.current;
+			return editing && view?.dom.isConnected ? captureEditorLocation(view) : { preview: true };
+		},
+		restore: (place) => {
+			const view = viewRef.current;
+			if ("preview" in place) {
+				pendingLocation.current = null;
+				if (editing && view?.dom.isConnected) position.editor = captureEditorLocation(view);
+				setEditing(false);
+			} else if (!readOnly && ("lines" in place || "selection" in place)) {
+				const location = "lines" in place ? place.lines : place;
+				if (editing && view) {
+					if ("startLine" in location) selectSourceLines(view, location);
+					else restoreEditorLocation(view, location);
+				} else {
+					pendingLocation.current = location;
+					setEditing(true);
+				}
+			}
+		},
+	}), [assetId, editing, position, readOnly, registerDocument]);
 
 	async function showPreview(): Promise<void> {
 		setSwitching(true);

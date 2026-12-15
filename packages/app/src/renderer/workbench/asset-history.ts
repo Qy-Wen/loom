@@ -1,16 +1,17 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import type { SourceLineRange } from "@loom/core";
 import type { EditorLocation } from "./preview/editor-location.ts";
 
-export type MarkdownPlace = { heading: string } | EditorLocation;
+type DocumentPlace = { heading: string } | { lines: SourceLineRange } | { preview: true } | EditorLocation;
 
-export interface MarkdownHistoryView {
-	capture(): MarkdownPlace;
-	restore(place: MarkdownPlace): void;
+interface DocumentHistoryView {
+	capture(): DocumentPlace;
+	restore(place: DocumentPlace): void;
 }
 
-export type RegisterMarkdownHistory = (assetId: string, view: MarkdownHistoryView) => () => void;
+export type RegisterDocumentHistory = (assetId: string, view: DocumentHistoryView) => () => void;
 
-type Entry = { assetId: string; place?: MarkdownPlace };
+type Entry = { assetId: string; place?: DocumentPlace; source?: true };
 type History = { entries: Entry[]; index: number };
 type Direction = -1 | 1;
 
@@ -24,12 +25,12 @@ function adjacent(history: History, direction: Direction, assets: ReadonlySet<st
 	return -1;
 }
 
-/** A per-window sequence of opened files and heading jumps, scoped to the open library. */
+/** A per-window sequence of opened files and jumps within documents, scoped to the open library. */
 export function useAssetHistory(root: string | null, visibleAsset: string | null, assets: ReadonlySet<string>) {
 	const [history, setHistory] = useState(emptyHistory);
 	const latest = useRef(history);
 	const library = useRef(root);
-	const editor = useRef<{ assetId: string; view: MarkdownHistoryView } | null>(null);
+	const editor = useRef<{ assetId: string; view: DocumentHistoryView } | null>(null);
 	const pending = useRef<Entry | null>(null);
 
 	function publish(next: History): void {
@@ -68,7 +69,7 @@ export function useAssetHistory(root: string | null, visibleAsset: string | null
 		}
 	}, [root, visibleAsset]);
 
-	const registerMarkdown: RegisterMarkdownHistory = useCallback((assetId, view) => {
+	const registerDocument: RegisterDocumentHistory = useCallback((assetId, view) => {
 		const mounted = { assetId, view };
 		editor.current = mounted;
 		const requested = pending.current;
@@ -89,12 +90,19 @@ export function useAssetHistory(root: string | null, visibleAsset: string | null
 		else pending.current = entry;
 	}
 
+	const active = history.entries[history.index];
 	return {
 		canBack: adjacent(history, -1, assets) !== -1,
 		canForward: adjacent(history, 1, assets) !== -1,
-		registerMarkdown,
+		sourceAssetId: active?.source ? active.assetId : undefined,
+		registerDocument,
 		followHeading(assetId: string, heading: string) {
 			const entry = { assetId, place: { heading } };
+			visit(entry);
+			restore(entry);
+		},
+		followLines(assetId: string, lines: SourceLineRange) {
+			const entry: Entry = { assetId, place: { lines }, source: true };
 			visit(entry);
 			restore(entry);
 		},

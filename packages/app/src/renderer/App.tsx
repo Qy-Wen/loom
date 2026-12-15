@@ -12,6 +12,7 @@ import type {
 	PropertyDefinition,
 	PropertyType,
 	PropertyValue,
+	SourceLineRange,
 	TextEmbedStatus,
 	ImageVlmStatus,
 	VideoVlmStatus,
@@ -21,6 +22,7 @@ import type { ProcessSandboxNotice } from "../shared/agent-sandbox.ts";
 import type { AgentEndpoint } from "../shared/ipc.ts";
 import { isCanvasFile } from "../shared/canvas.ts";
 import { isMarkdownFile } from "../shared/markdown-file.ts";
+import { supportsSourceLineReferences } from "../shared/text-file.ts";
 import { useLocale } from "./locale.tsx";
 import { useConfirmation } from "./components/confirm-dialog.tsx";
 import { usePasteConflicts } from "./library/use-paste-conflicts.ts";
@@ -379,16 +381,16 @@ export function App(): React.JSX.Element {
 	const openFile = iconMode ? previewAsset : viewedAsset;
 	const outlineFile = openFile && canvasIds.has(openFile.assetId) ? canvasPreview : openFile;
 	const outlineVisible = workbenchView === "library" && !!outlineFile && !loadingExtensions
-		&& isMarkdownFile(outlineFile.filename) && !findEditorExtension(extensions, outlineFile.filename);
+		&& isMarkdownFile(outlineFile.filename) && !previewEditor(outlineFile);
 	const [gradeHost, setGradeHost] = useState<HTMLDivElement | null>(null);
 	const [outlineHost, setOutlineHost] = useState<HTMLDivElement | null>(null);
 	// The chat keeps stable callbacks while navigation uses the current workbench state.
-	const chatNavigation = useRef({ selectAsset, openFolderReference });
+	const chatNavigation = useRef({ openChatAsset, openFolderReference });
 	useLayoutEffect(() => {
-		chatNavigation.current = { selectAsset, openFolderReference };
+		chatNavigation.current = { openChatAsset, openFolderReference };
 	});
 	const chatActions = useMemo(() => ({
-		onOpenAsset: (assetId: string) => chatNavigation.current.selectAsset(assetId),
+		onOpenAsset: (assetId: string, lines?: SourceLineRange) => chatNavigation.current.openChatAsset(assetId, lines),
 		onOpenFolder: (path: string) => chatNavigation.current.openFolderReference(path),
 		onComposerAttachApplied: () => setComposerAttach(null),
 		onOpenSettings: () => setSettingsOpen(true),
@@ -677,6 +679,19 @@ export function App(): React.JSX.Element {
 		if (!assetIds.has(assetId)) return;
 		setWorkbenchView("library");
 		showAsset(assetId, true);
+	}
+
+	function openChatAsset(assetId: string, lines?: SourceLineRange): void {
+		if (!lines) return selectAsset(assetId);
+		const asset = library.assets.find((item) => item.assetId === assetId);
+		if (!asset) return;
+		if (supportsSourceLineReferences(asset.filename, asset.size)) navigation.followLines(assetId, lines);
+		openAssetInLibrary(assetId);
+	}
+
+	function previewEditor(asset: Asset): ReturnType<typeof findEditorExtension> {
+		if (navigation.sourceAssetId === asset.assetId) return undefined;
+		return findEditorExtension(extensions, asset.filename);
 	}
 
 	function moveHistory(direction: -1 | 1): void {
@@ -1630,7 +1645,7 @@ export function App(): React.JSX.Element {
 				asset={asset}
 				assets={library.assets}
 				documents={documents}
-				editor={findEditorExtension(extensions, asset.filename)}
+				editor={previewEditor(asset)}
 				loadingExtensions={loadingExtensions}
 				favorite={favorite}
 				onToggleFavorite={onToggleFavorite}
@@ -1638,7 +1653,7 @@ export function App(): React.JSX.Element {
 				onGraded={selectAsset}
 				onOpenAsset={openReference}
 				onAddToChat={attachToChat}
-				registerMarkdown={navigation.registerMarkdown}
+				registerDocument={navigation.registerDocument}
 				documentPositions={iconMode ? undefined : documentPositions}
 				gradeHost={gradeHost}
 				outlineHost={outlineHost}

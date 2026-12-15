@@ -436,6 +436,7 @@ export class InMemoryMetadataStore implements MetadataStore {
 					chunkId: chunk.chunkId,
 					assetId: chunk.assetId,
 					parentId: chunk.parentId,
+					startOffset: chunk.startOffset,
 					text: chunk.text,
 					parentText: parent?.text,
 					distance: cosineDistance(vector, chunk.embedding),
@@ -468,6 +469,7 @@ export class InMemoryMetadataStore implements MetadataStore {
 					chunkId: chunk.chunkId,
 					assetId: chunk.assetId,
 					parentId: chunk.parentId,
+					startOffset: chunk.startOffset,
 					text: chunk.text,
 					parentText: parent?.text,
 				});

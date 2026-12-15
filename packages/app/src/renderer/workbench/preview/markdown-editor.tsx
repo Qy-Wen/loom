@@ -7,11 +7,11 @@ import type { Asset } from "@loom/core";
 import { MARKDOWN_DEFAULT_FOLD_LEVELS, markdownAccess, type MarkdownDefaultFoldLevel } from "../../../shared/markdown-file.ts";
 import { LibraryFileSearch } from "../../components/library-file-search.tsx";
 import { useLocale } from "../../locale.tsx";
-import { createMarkdownEditor, type MarkdownEditor as MarkdownEditorHandle, type MarkdownMode } from "./codemirror-markdown.ts";
-import type { RegisterMarkdownHistory } from "../asset-history.ts";
+import { createMarkdownEditor, type MarkdownEditor as MarkdownEditorHandle, type MarkdownEditorMode, type MarkdownMode } from "./codemirror-markdown.ts";
+import type { RegisterDocumentHistory } from "../asset-history.ts";
 import { DocumentModeButton } from "./document-mode-button.tsx";
 import type { DocumentTabPositions } from "./document-tab-position.ts";
-import { captureEditorLocation, restoreEditorLocation } from "./editor-location.ts";
+import { captureEditorLocation, restoreEditorLocation, selectSourceLines } from "./editor-location.ts";
 import { FavoriteButton } from "./favorite-button.tsx";
 import { markdownFindIconPath } from "./markdown-find.ts";
 import { MarkdownOutline } from "./markdown-outline.tsx";
@@ -29,7 +29,7 @@ function readDefaultFoldLevel(): MarkdownDefaultFoldLevel {
 }
 
 /** One text, save session and CodeMirror view for live editing, reading and source editing. */
-export function MarkdownEditor({ asset, assets, documents, favorite, onToggleFavorite, onOpenAsset, onAddToChat, registerMarkdown, documentPositions, outlineHost }: {
+export function MarkdownEditor({ asset, assets, documents, favorite, onToggleFavorite, onOpenAsset, onAddToChat, registerDocument, documentPositions, outlineHost }: {
 	asset: Asset;
 	assets: Asset[];
 	documents: WorkbenchDocuments;
@@ -37,7 +37,7 @@ export function MarkdownEditor({ asset, assets, documents, favorite, onToggleFav
 	onToggleFavorite: () => void;
 	onOpenAsset?: (assetId: string, heading?: string) => void;
 	onAddToChat?: (selection: TextSelectionAttachment) => void;
-	registerMarkdown?: RegisterMarkdownHistory;
+	registerDocument?: RegisterDocumentHistory;
 	documentPositions?: DocumentTabPositions;
 	outlineHost: HTMLElement | null;
 }): React.JSX.Element {
@@ -67,7 +67,8 @@ export function MarkdownEditor({ asset, assets, documents, favorite, onToggleFav
 	addToChatRef.current = onAddToChat;
 	const canAddToChat = !!onAddToChat;
 	const access = markdownAccess(save?.byteLength ?? asset.size);
-	const mode: MarkdownMode = access === "read" || preferredMode === "read" ? "read" : access === "source" ? "source" : preferredMode;
+	const mode: MarkdownEditorMode = access === "read" ? (preferredMode === "source" ? "read-source" : "read")
+		: preferredMode === "read" ? "read" : access === "source" ? "source" : preferredMode;
 	const modeRef = useRef(mode);
 	modeRef.current = mode;
 
@@ -145,8 +146,8 @@ export function MarkdownEditor({ asset, assets, documents, favorite, onToggleFav
 		}
 		let scroll = view.scrollSnapshot();
 		const rememberScroll = () => { scroll = view.scrollSnapshot(); };
-		if (registerMarkdown) view.scrollDOM.addEventListener("scroll", rememberScroll, { passive: true });
-		const unregister = registerMarkdown?.(assetId, {
+		if (registerDocument) view.scrollDOM.addEventListener("scroll", rememberScroll, { passive: true });
+		const unregister = registerDocument?.(assetId, {
 			capture: () => {
 				if (view.dom.isConnected) return captureEditorLocation(view);
 				const { anchor, head } = view.state.selection.main;
@@ -154,7 +155,13 @@ export function MarkdownEditor({ asset, assets, documents, favorite, onToggleFav
 			},
 			restore: (place) => {
 				if ("heading" in place) editor.scrollToHeading(place.heading);
-				else restoreEditorLocation(view, place);
+				else if ("lines" in place) {
+					if (place.lines.startLine > view.state.doc.lines) return;
+					setPreferredMode("source");
+					editor.setMode(markdownAccess(save.byteLength) === "read" ? "read-source" : "source");
+					selectSourceLines(view, place.lines);
+				}
+				else if ("selection" in place) restoreEditorLocation(view, place);
 			},
 		});
 		return () => {
@@ -163,7 +170,7 @@ export function MarkdownEditor({ asset, assets, documents, favorite, onToggleFav
 			editorRef.current = null;
 			editor.destroy();
 		};
-	}, [save, assetId, t, registerMarkdown, documentPositions, canAddToChat]);
+	}, [save, assetId, t, registerDocument, documentPositions, canAddToChat]);
 
 	useEffect(() => { editorRef.current?.setLabel(t.preview.editorLabel(filename)); }, [filename, t]);
 	useEffect(() => {
@@ -216,21 +223,23 @@ export function MarkdownEditor({ asset, assets, documents, favorite, onToggleFav
 	</>;
 	if (!save) return <div className="preview-loading">{t.preview.loadingMarkdown}</div>;
 	const flush = () => { void save.flush().catch(() => undefined); };
-	const toggleReading = () => { flush(); setPreferredMode(mode === "read" ? "edit" : "read"); };
-	const toggleLabel = mode === "read" ? t.preview.editMode : t.preview.readingMode;
+	const reading = mode === "read" || mode === "read-source";
+	const showingSource = mode === "source" || mode === "read-source";
+	const toggleReading = () => { flush(); setPreferredMode(reading ? "edit" : "read"); };
+	const toggleLabel = reading ? t.preview.editMode : t.preview.readingMode;
 	const view = editorRef.current?.view;
 	return <>
 		<div className="markdown-workbench" ref={rootRef}>
 			<div className="document-toolbar" role="toolbar" aria-label={t.preview.markdownView}>
 				<FavoriteButton favorite={favorite} onToggle={onToggleFavorite} onMouseDown={(event) => event.preventDefault()} />
-				<DocumentModeButton previewing={mode === "read"} label={toggleLabel} disabled={access === "read"}
+				<DocumentModeButton previewing={reading} label={toggleLabel} disabled={access === "read"}
 					onMouseDown={(event) => event.preventDefault()} onToggle={toggleReading} />
-				{mode !== "read" && <button type="button" aria-label={t.preview.sourceMode} data-tooltip={t.preview.sourceMode}
-					aria-pressed={mode === "source"} disabled={access === "source"} onMouseDown={(event) => event.preventDefault()}
-					onClick={() => { flush(); setPreferredMode(mode === "source" ? "edit" : "source"); }}>
+				{(!reading || access === "read") && <button type="button" aria-label={t.preview.sourceMode} data-tooltip={t.preview.sourceMode}
+					aria-pressed={showingSource} disabled={access === "source"} onMouseDown={(event) => event.preventDefault()}
+					onClick={() => { flush(); setPreferredMode(showingSource ? "edit" : "source"); }}>
 					<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"><path d="m8 6-6 6 6 6m8-12 6 6-6 6m-3-15-2 18" /></svg>
 				</button>}
-				{mode !== "read" && <button type="button" aria-label={t.preview.insertLabel} data-tooltip={t.preview.insertLabel}
+				{!reading && <button type="button" aria-label={t.preview.insertLabel} data-tooltip={t.preview.insertLabel}
 					onMouseDown={(event) => event.preventDefault()} onClick={() => editorRef.current?.insert()}>
 					<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
 						<path d="M12 5v14M5 12h14" />
