@@ -1,25 +1,84 @@
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { markdownLanguage } from "@codemirror/lang-markdown";
 import type { EditorState, Text } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { markdownHeadingText } from "./markdown.ts";
 
 export const markdownHeadingMargin = 20;
 
-/** Anchor headings by the line box, whose top can differ from the caret inside the rendered heading. */
-export const markdownHeadingScroll = EditorView.scrollHandler.of((view, range, { y, yMargin }) => {
-	if (y !== "start") return false;
-	const { scrollDOM } = view;
-	const headingTop = view.documentTop + view.lineBlockAt(range.head).top;
-	scrollDOM.scrollTop += (headingTop - scrollDOM.getBoundingClientRect().top - yMargin) / view.scaleY;
-	return true;
+const headingAnchor = ViewPlugin.fromClass(class {
+	private readonly view: EditorView;
+	private target: { position: number; margin: number } | null = null;
+	private readonly resize = new ResizeObserver(() => this.remeasure());
+
+	constructor(view: EditorView) {
+		this.view = view;
+		const { scrollDOM } = view;
+		scrollDOM.addEventListener("wheel", this.release, { passive: true });
+		scrollDOM.addEventListener("pointerdown", this.release);
+		scrollDOM.addEventListener("keydown", this.release);
+	}
+
+	jump(position: number, margin: number): void {
+		this.target = { position, margin };
+		this.resize.observe(this.view.contentDOM);
+		this.align();
+	}
+
+	remeasure(): void {
+		if (!this.target) return;
+		this.view.lineBlockAtHeight(0);
+		this.align();
+	}
+
+	update(update: ViewUpdate): void {
+		if (update.docChanged || update.selectionSet) this.release();
+	}
+
+	destroy(): void {
+		this.release();
+		const { scrollDOM } = this.view;
+		scrollDOM.removeEventListener("wheel", this.release);
+		scrollDOM.removeEventListener("pointerdown", this.release);
+		scrollDOM.removeEventListener("keydown", this.release);
+	}
+
+	private readonly release = () => {
+		this.target = null;
+		this.resize.disconnect();
+	};
+
+	private align(): void {
+		if (!this.target) return;
+		const { position, margin } = this.target;
+		const { scrollDOM, documentTop, scaleY } = this.view;
+		const { node } = this.view.domAtPos(position);
+		const line = (node instanceof Element ? node : node.parentElement)?.closest(".cm-line");
+		const headingTop = line?.getBoundingClientRect().top ?? documentTop + this.view.lineBlockAt(position).top;
+		scrollDOM.scrollTop += (headingTop - scrollDOM.getBoundingClientRect().top - margin) / scaleY;
+	}
 });
+
+/** Anchor headings by their line box and keep it in place while the document lays out. */
+export const markdownHeadingScroll = [headingAnchor, EditorView.scrollHandler.of((view, range, { y, yMargin }) => {
+	const anchor = view.plugin(headingAnchor);
+	if (y !== "start" || !anchor) return false;
+	anchor.jump(range.head, yMargin);
+	return true;
+})];
+
+/** Settle an image layout update and its scroll correction in the same frame. */
+export function remeasureEditorHeading(view: EditorView): void {
+	view.plugin(headingAnchor)?.remeasure();
+}
 
 export function scrollToEditorHeading(view: EditorView, position: number): void {
 	view.dispatch({
 		selection: { anchor: position },
 		effects: EditorView.scrollIntoView(position, { y: "start", yMargin: markdownHeadingMargin }),
 	});
+	// Flush the scroll request before the newly opened document paints at the top.
+	view.lineBlockAtHeight(0);
 }
 
 export function editorHeadingLevel(name: string): number | null {

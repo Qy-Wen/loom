@@ -1,5 +1,6 @@
 import { StateEffect, StateField, type EditorState, type Extension } from "@codemirror/state";
 import { EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { remeasureEditorHeading } from "./editor-heading.ts";
 
 export const LIVE_IMAGE_MAX_HEIGHT = 360;
 
@@ -33,6 +34,7 @@ function measureImage(view: EditorView, src: string, image: HTMLImageElement): v
 	const known = layout.sizes.get(src);
 	if (known?.width === width && known.height === height) return;
 	view.dispatch({ effects: setImageSize.of({ src, size: { width, height } }) });
+	remeasureEditorHeading(view);
 }
 
 export class ImageWidget extends WidgetType {
@@ -63,9 +65,28 @@ export class ImageWidget extends WidgetType {
 	}
 
 	eq(other: ImageWidget): boolean {
+		return this.sameImage(other) && this.size === other.size && this.estimatedHeight === other.estimatedHeight;
+	}
+
+	private sameImage(other: ImageWidget): boolean {
 		return this.src === other.src && this.alt === other.alt && this.title === other.title
 			&& this.link?.assetId === other.link?.assetId && this.link?.anchor === other.link?.anchor && this.link?.href === other.link?.href
-			&& this.block === other.block && this.size === other.size && this.estimatedHeight === other.estimatedHeight;
+			&& this.block === other.block;
+	}
+
+	private applySize(image: HTMLImageElement): void {
+		if (!this.size) return;
+		const { width, height } = this.size;
+		image.style.width = `${Math.min(width, LIVE_IMAGE_MAX_HEIGHT * width / height)}px`;
+		image.style.aspectRatio = `${width} / ${height}`;
+		image.style.removeProperty("height");
+		image.style.removeProperty("visibility");
+	}
+
+	updateDOM(dom: HTMLElement, _view: EditorView, previous: ImageWidget): boolean {
+		if (!this.sameImage(previous)) return false;
+		this.applySize(dom as HTMLImageElement);
+		return true;
 	}
 
 	ignoreEvent(event: Event): boolean {
@@ -82,10 +103,15 @@ export class ImageWidget extends WidgetType {
 		if (this.link?.href) image.dataset.href = this.link.href;
 		image.draggable = false;
 		if (this.block) image.style.display = "block";
-		if (this.size) {
-			const { width, height } = this.size;
-			image.style.width = `${Math.min(width, LIVE_IMAGE_MAX_HEIGHT * width / height)}px`;
-			image.style.aspectRatio = `${width} / ${height}`;
+		if (this.size) this.applySize(image);
+		else {
+			// Keep intrinsic sizing from changing the layout before CodeMirror receives the new dimensions.
+			image.style.height = "1em";
+			image.style.visibility = "hidden";
+			image.addEventListener("error", () => {
+				image.style.removeProperty("height");
+				image.style.removeProperty("visibility");
+			}, { once: true });
 		}
 		image.addEventListener("mousedown", (event) => {
 			if (view.state.readOnly || event.button !== 0 || event.metaKey || event.ctrlKey) return;

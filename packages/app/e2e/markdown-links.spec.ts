@@ -1,4 +1,6 @@
 import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import type { Locator } from "@playwright/test";
 import { expect, test } from "./loom.ts";
@@ -86,6 +88,69 @@ test("links in Markdown reading mode open the file and offscreen headings, and a
 	await loomPage.getByRole("button", { name: "Reading mode", exact: true }).click();
 	await body.locator("[data-anchor]:not([data-asset-id])").click();
 	await expectHeadingBelowToolbar(body.getByRole("heading", { name: "页脚" }));
+});
+
+test("jumping to a Markdown heading stays stable while images above it load", async ({ loomPage: page, electronApp }) => {
+	test.skip(!electronApp, "isolated Electron required");
+	const rootPath = () => page.evaluate(async () => (await window.loom.getLibrarySnapshot()).rootPath);
+	await expect.poll(rootPath).toBeTruthy();
+	const root = (await rootPath())!;
+	const releaseImage = Promise.withResolvers<void>();
+	const server = createServer((request, response) => {
+		void releaseImage.promise.then(() => {
+			const height = request.url === "/first.svg" ? 300 : 480;
+			response.writeHead(200, { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" });
+			response.end(`<svg xmlns="http://www.w3.org/2000/svg" width="640" height="${height}"><rect width="100%" height="100%" fill="blue"/></svg>`);
+		});
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	try {
+		const imageHost = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+		const filler = "A paragraph between sections.\n\n".repeat(50);
+		await writeFile(join(root, "Source.md"), "[[Target#参考图片]]");
+		await writeFile(join(root, "Target.md"), `${filler}![First image][first]\n\n![Image above][image]\n\n## 参考图片\n\n![Image below][image]\n\n${filler}[first]: ${imageHost}/first.svg\n[image]: ${imageHost}/image.svg\n`);
+		await page.locator(".library-sidebar .asset-row").filter({ hasText: "Source.md" }).click();
+		await page.evaluate(() => {
+			const recorder = { offsets: [] as (number | null)[], stopped: false };
+			Reflect.set(window, "headingFrames", recorder);
+			const sample = () => requestAnimationFrame(() => setTimeout(() => {
+				if (recorder.stopped) return;
+				const content = document.querySelector('.cm-content[aria-label="Edit Target.md"]');
+				if (content) {
+					const scroller = content.closest(".cm-scroller")!;
+					const heading = content.querySelector('[data-heading="参考图片"]');
+					recorder.offsets.push(heading ? Math.round(heading.getBoundingClientRect().top - scroller.getBoundingClientRect().top) : null);
+				}
+				sample();
+			}, 0));
+			sample();
+		});
+		await page.locator('[data-anchor="参考图片"]').click();
+		const heading = page.getByRole("heading", { name: "参考图片", exact: true });
+		await expectHeadingBelowToolbar(heading);
+		const image = page.locator('img.cm-live-image[alt="Image below"]');
+		await image.evaluate((element) => { Reflect.set(window, "initialHeadingImage", element); });
+		releaseImage.resolve();
+		await expect.poll(() => page.locator('img.cm-live-image[alt="First image"]').evaluate((element: HTMLImageElement) => element.style.aspectRatio)).toBe("640 / 300");
+		await expect.poll(() => image.evaluate((element: HTMLImageElement) => element.style.aspectRatio)).toBe("640 / 480");
+		await expectHeadingBelowToolbar(heading);
+		const offsets = await page.evaluate(async () => {
+			await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+			const recorder = Reflect.get(window, "headingFrames") as { offsets: (number | null)[]; stopped: boolean };
+			recorder.stopped = true;
+			return recorder.offsets;
+		});
+		expect(offsets.length).toBeGreaterThan(0);
+		expect(offsets.every((offset) => offset !== null && Math.abs(offset - 20) <= 3), JSON.stringify(offsets)).toBe(true);
+		expect(await image.evaluate((element) => element === Reflect.get(window, "initialHeadingImage"))).toBe(true);
+		await page.locator(".cm-scroller").hover();
+		await page.mouse.wheel(0, 500);
+		await expect(heading).not.toBeInViewport();
+	} finally {
+		releaseImage.resolve();
+		server.closeAllConnections();
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	}
 });
 
 test("full reference links open in the editor, reading mode and tables", async ({ loomPage: page, electronApp }) => {
