@@ -5,8 +5,8 @@ import { EditorView, WidgetType } from "@codemirror/view";
 import type { AssetLookup } from "@loom/core/references";
 import { EMBED_IMAGE_SELECTOR, EMBED_LINK_SELECTOR } from "./embed-renderers.ts";
 import { focusAfterBlock } from "./live-block-caret.ts";
-import { pressedReference } from "./live-reference.ts";
-import { renderInlineMarkdown } from "./markdown.ts";
+import { openReference, pressedReference } from "./live-reference.ts";
+import { renderInlineMarkdown, type MarkdownReferenceDefinitions } from "./markdown.ts";
 import type { EditorClipboardAction, MarkdownContextAction, TableContextAction, TableContextState } from "../../../shared/ipc.ts";
 import type { MarkdownTextSelection } from "../../../shared/markdown-file.ts";
 import { appendColumn, appendRow, cellChange, cellTexts, clearCells, escapeCell, insertColumn, insertRow, parseTable, moveColumn, moveRow, rectText, removeColumn, pasteCells, removeRow, setAlign, type CellRect, type ParsedTable, type TableAlign } from "./table.ts";
@@ -30,9 +30,14 @@ export interface TableHooks {
 	labels: { addRow: string; addColumn: string; moveRow: string; moveColumn: string };
 }
 
-export interface TableContext {
+interface TableContext {
 	fromRelativePath: string;
-	lookup: AssetLookup;
+	lookup?: AssetLookup;
+	references?: MarkdownReferenceDefinitions;
+}
+
+function sameContext(a: TableContext | null, b: TableContext | null): boolean {
+	return a?.fromRelativePath === b?.fromRelativePath && a?.lookup === b?.lookup && a?.references === b?.references;
 }
 
 interface Shown {
@@ -90,7 +95,7 @@ export class TableWidget extends WidgetType {
 		this.redraw = redraw;
 	}
 	eq(other: TableWidget): boolean {
-		return other.text === this.text && other.context === this.context && other.height === this.height;
+		return other.text === this.text && sameContext(other.context, this.context) && other.height === this.height;
 	}
 
 	get estimatedHeight(): number {
@@ -176,7 +181,7 @@ export class TableWidget extends WidgetType {
 		const state = shown.get(dom);
 		const table = parseTable(this.text);
 		if (!state || !table || table.rows.length !== state.rows || table.columns !== state.columns || table.aligns.join(",") !== state.aligns) return false;
-		const contextChanged = state.context !== this.context;
+		const contextChanged = !sameContext(state.context, this.context);
 		state.text = this.text;
 		state.context = this.context;
 		for (const cell of dom.querySelectorAll<HTMLElement>("[data-row]")) {
@@ -409,12 +414,6 @@ export class TableWidget extends WidgetType {
 			reference = pressedReference(event);
 			if (event.button === 2) { event.preventDefault(); return; }
 			if (event.button !== 0) return;
-			const href = (event.target as HTMLElement | null)?.closest("a")?.getAttribute("href");
-			if (href && /^(https?:|mailto:)/i.test(href) && (view.state.readOnly || event.metaKey || event.ctrlKey)) {
-				event.preventDefault();
-				window.open(href, "_blank", "noopener,noreferrer");
-				return;
-			}
 			// A press in a cell ends a block that was picked, and may start a new one by being dragged into another cell.
 			dropPick(wrap);
 			trackPress(wrap, { row: Number(cell.dataset.row), column: Number(cell.dataset.column) });
@@ -435,7 +434,7 @@ export class TableWidget extends WidgetType {
 			const focusedEmbed = event.detail === 0 && anchor?.matches(EMBED_LINK_SELECTOR) ? anchor : null;
 			const link = focusedEmbed ?? reference?.(event);
 			reference = undefined;
-			if (link) this.hooks(view)?.openAsset(link.dataset.assetId ?? "", link.dataset.anchor);
+			if (link) openReference(link, this.hooks(view)?.openAsset);
 		});
 		cell.addEventListener("focus", () => {
 			if (view.state.readOnly) return;
@@ -759,7 +758,7 @@ function showCell(cell: HTMLElement, source: string, context: TableContext | nul
 		cell.textContent = source;
 		return;
 	}
-	cell.innerHTML = source ? renderInlineMarkdown(source, context ? { fromRelativePath: context.fromRelativePath, assets: [], lookup: context.lookup } : undefined) : "";
+	cell.innerHTML = source ? renderInlineMarkdown(source, context ? { ...context, assets: [] } : undefined) : "";
 }
 
 /** The part of the document the table occupies, found from its drawing. */

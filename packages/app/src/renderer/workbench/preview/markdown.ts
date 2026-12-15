@@ -11,6 +11,8 @@ import { KATEX_OPTIONS, MATH_DELIMITERS } from "./math.ts";
 export { resolveLibraryHref };
 export { headingKey } from "./heading-key.ts";
 
+export type MarkdownReferenceDefinitions = Readonly<Record<string, { href: string; title: string }>>;
+
 export interface MarkdownRenderContext {
 	fromRelativePath: string;
 	assets: readonly Asset[];
@@ -19,6 +21,7 @@ export interface MarkdownRenderContext {
 	interactiveHtml?: boolean;
 	/** Built from `assets` when absent. Pass one to share it across renders of the same library. */
 	lookup?: AssetLookup;
+	references?: MarkdownReferenceDefinitions;
 }
 
 /** Marks a reference whose target is not in the library. */
@@ -42,6 +45,25 @@ markdown.use(texmath, {
 	delimiters: MATH_DELIMITERS,
 	katexOptions: { ...KATEX_OPTIONS },
 });
+
+export function markdownReferenceDefinitions(source: string): MarkdownReferenceDefinitions | undefined {
+	if (!source.includes("]:")) return undefined;
+	const env: { references?: MarkdownReferenceDefinitions } = {};
+	// The block parser collects and validates definitions without rendering any inline links.
+	markdown.block.parse(source, markdown, env, []);
+	return env.references;
+}
+
+export function markdownReference(label: string, definitions: MarkdownReferenceDefinitions | undefined) {
+	return definitions?.[markdown.utils.normalizeReference(label)];
+}
+
+export function inlineMarkdownDestination(url: string, title: string) {
+	const written = url.startsWith("<") ? url.slice(1, -1) : url;
+	const href = markdown.utils.unescapeAll(written);
+	if (!markdown.validateLink(href)) return undefined;
+	return { href, title: markdown.helpers.parseLinkTitle(title, 0, title.length).str };
+}
 
 const defaultLinkOpen = markdown.renderer.rules.link_open ?? ((tokens, idx, options, _env, self) => {
 	return self.renderToken(tokens, idx, options);

@@ -1,4 +1,4 @@
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "./loom.ts";
 
@@ -71,6 +71,117 @@ test("links in Markdown reading mode open the file and offscreen headings, and a
 	await loomPage.getByRole("button", { name: "Reading mode", exact: true }).click();
 	await body.locator("[data-anchor]:not([data-asset-id])").click();
 	await expect(body.getByRole("heading", { name: "页脚" })).toBeInViewport();
+});
+
+test("full reference links open in the editor, reading mode and tables", async ({ loomPage: page, electronApp }) => {
+	test.skip(!electronApp, "isolated Electron required");
+	const rootPath = () => page.evaluate(async () => (await window.loom.getLibrarySnapshot()).rootPath);
+	await expect.poll(rootPath).toBeTruthy();
+	const root = (await rootPath())!;
+	await writeFile(join(root, "Reference source.md"), [
+		"[Open guide][guide  note] and [Website][web].",
+		"",
+		"| Guide |",
+		"| --- |",
+		"| [Open from table][GUIDE NOTE] |",
+		"",
+		'[Guide Note]: <Guide Page.md#Details> "Guide title"',
+		"[web]: https://example.com/",
+	].join("\n"));
+	await writeFile(join(root, "Guide Page.md"), "# Guide\n\n## Details\n");
+	const openSource = () => page.locator(".library-sidebar .asset-row").filter({ hasText: "Reference source.md" }).click();
+	await openSource();
+	const source = page.getByRole("textbox", { name: "Edit Reference source.md", exact: true });
+	const guide = source.locator('[data-asset-id][data-anchor="details"]').filter({ hasText: /^Open guide$/ });
+	await expect(guide).toHaveAttribute("title", "Guide title");
+	await expect(source.locator('[data-href="https://example.com/"]')).toHaveText("Website");
+	await expect(source).toContainText("[Guide Note]:");
+	await guide.click();
+	await expect(page.getByRole("textbox", { name: "Edit Guide Page.md", exact: true })).toBeVisible();
+
+	const reading = page.getByRole("button", { name: "Reading mode", exact: true });
+	await openSource();
+	await reading.click();
+	await expect(source).not.toContainText("[Guide Note]:");
+	await guide.click();
+	await expect(page.getByRole("textbox", { name: "Edit Guide Page.md", exact: true })).toBeVisible();
+
+	await openSource();
+	await reading.click();
+	const tableLink = source.getByRole("link", { name: "Open from table" });
+	await expect(tableLink).toHaveAttribute("data-anchor", "details");
+	await tableLink.click();
+	await expect(page.getByRole("textbox", { name: "Edit Guide Page.md", exact: true })).toBeVisible();
+});
+
+test("short reference links and linked reference images work in Markdown", async ({ loomPage: page, electronApp }) => {
+	test.skip(!electronApp, "isolated Electron required");
+	const rootPath = () => page.evaluate(async () => (await window.loom.getLibrarySnapshot()).rootPath);
+	await expect.poll(rootPath).toBeTruthy();
+	const root = (await rootPath())!;
+	await copyFile(new URL("../../core/tests/fixtures/media/still.png", import.meta.url), join(root, "Reference image.png"));
+	await writeFile(join(root, "References.md"), [
+		"[Site][] and [SITE]. [Undefined] stays plain.",
+		"",
+		"![Picture][photo]",
+		"",
+		"[![Linked image][photo]][site]",
+		"",
+		"`[Site][]`",
+		"",
+		"| Site link |",
+		"| --- |",
+		"| [Site] |",
+		"",
+		'[photo]: <Reference image.png> "Image title"',
+		"[site]: https://example.com/first",
+		"[Site]: https://example.com/second",
+	].join("\n"));
+	await page.locator(".library-sidebar .asset-row").filter({ hasText: "References.md" }).click();
+	const editor = page.getByRole("textbox", { name: "Edit References.md", exact: true });
+	const href = "https://example.com/first";
+	await expect(editor.locator(`span[data-href="${href}"]`)).toHaveText(["Site", "SITE"]);
+	await expect(editor.locator(".cm-live-code")).toHaveText("[Site][]");
+	await expect(editor).toContainText("[Undefined]");
+	await expect(editor.getByRole("link", { name: "Site", exact: true })).toHaveAttribute("href", href);
+
+	const image = editor.getByRole("img", { name: "Picture", exact: true });
+	await expect(image).toHaveAttribute("title", "Image title");
+	await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+	await page.evaluate(() => {
+		window.open = (url) => {
+			const { dataset } = document.documentElement;
+			dataset.openedHref = String(url);
+			dataset.openedLinkCount = String(Number(dataset.openedLinkCount ?? 0) + 1);
+			return null;
+		};
+	});
+	const html = page.locator("html");
+	const textLink = editor.locator(`span[data-href="${href}"]`).first();
+	const linkedImage = editor.getByRole("img", { name: "Linked image", exact: true });
+	await textLink.click();
+	await expect(html).toHaveAttribute("data-opened-href", href);
+	await expect(html).toHaveAttribute("data-opened-link-count", "1");
+	await textLink.click({ modifiers: ["Alt"] });
+	await expect(editor.locator(".cm-live-hidden").filter({ hasText: "][]" })).toHaveCount(0);
+	await expect(html).toHaveAttribute("data-opened-link-count", "1");
+
+	const bounds = (await textLink.boundingBox())!;
+	const y = bounds.y + bounds.height / 2;
+	await page.mouse.move(bounds.x + 2, y);
+	await page.mouse.down();
+	await page.mouse.move(bounds.x + bounds.width - 2, y, { steps: 5 });
+	await page.mouse.up();
+	await expect(html).toHaveAttribute("data-opened-link-count", "1");
+
+	await linkedImage.click();
+	await expect(html).toHaveAttribute("data-opened-link-count", "2");
+	await editor.getByRole("link", { name: "Site", exact: true }).click();
+	await expect(html).toHaveAttribute("data-opened-link-count", "3");
+	await page.getByRole("button", { name: "Reading mode", exact: true }).click();
+	await expect(editor).not.toContainText("[photo]:");
+	await linkedImage.click();
+	await expect(html).toHaveAttribute("data-opened-link-count", "4");
 });
 
 test("a self embed reads and opens like a wiki link", async ({ loomPage: page, electronApp }) => {

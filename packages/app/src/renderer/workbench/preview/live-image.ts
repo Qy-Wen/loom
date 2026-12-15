@@ -4,6 +4,7 @@ import { EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate
 export const LIVE_IMAGE_MAX_HEIGHT = 360;
 
 type ImageSize = { width: number; height: number };
+type ImageLink = { assetId?: string; anchor?: string; href?: string };
 const setImageSize = StateEffect.define<{ src: string; size: ImageSize }>();
 const setContentWidth = StateEffect.define<number>();
 
@@ -38,14 +39,18 @@ export class ImageWidget extends WidgetType {
 	readonly src: string;
 	readonly alt: string;
 	private readonly block: boolean;
+	private readonly title: string;
+	private readonly link: ImageLink | undefined;
 	private readonly size: ImageSize | undefined;
 	private readonly layoutHeight: number;
 
-	constructor(src: string, alt: string, block: boolean, state: EditorState) {
+	constructor(src: string, alt: string, block: boolean, state: EditorState, title: string, link?: ImageLink) {
 		super();
 		this.src = src;
 		this.alt = alt;
 		this.block = block;
+		this.title = title;
+		this.link = link;
 		const layout = state.field(imageLayout, false);
 		this.size = layout?.sizes.get(src);
 		this.layoutHeight = this.size && layout
@@ -58,13 +63,23 @@ export class ImageWidget extends WidgetType {
 	}
 
 	eq(other: ImageWidget): boolean {
-		return this.src === other.src && this.alt === other.alt && this.block === other.block && this.size === other.size && this.estimatedHeight === other.estimatedHeight;
+		return this.src === other.src && this.alt === other.alt && this.title === other.title
+			&& this.link?.assetId === other.link?.assetId && this.link?.anchor === other.link?.anchor && this.link?.href === other.link?.href
+			&& this.block === other.block && this.size === other.size && this.estimatedHeight === other.estimatedHeight;
+	}
+
+	ignoreEvent(event: Event): boolean {
+		return event.type !== "mousedown" || !(this.link?.assetId || this.link?.anchor || this.link?.href);
 	}
 
 	toDOM(view: EditorView): HTMLElement {
 		const image = view.dom.ownerDocument.createElement("img");
 		image.className = "cm-live-image";
 		image.alt = this.alt;
+		if (this.title) image.title = this.title;
+		if (this.link?.assetId) image.dataset.assetId = this.link.assetId;
+		if (this.link?.anchor) image.dataset.anchor = this.link.anchor;
+		if (this.link?.href) image.dataset.href = this.link.href;
 		image.draggable = false;
 		if (this.block) image.style.display = "block";
 		if (this.size) {
@@ -74,6 +89,7 @@ export class ImageWidget extends WidgetType {
 		}
 		image.addEventListener("mousedown", (event) => {
 			if (view.state.readOnly || event.button !== 0 || event.metaKey || event.ctrlKey) return;
+			if (!event.altKey && (this.link?.assetId || this.link?.anchor || this.link?.href)) return;
 			event.preventDefault();
 			view.dispatch({ selection: { anchor: view.posAtDOM(image) } });
 			view.focus();

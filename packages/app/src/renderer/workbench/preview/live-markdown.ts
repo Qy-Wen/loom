@@ -1,6 +1,6 @@
 import { isolateHistory } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
-import { EditorSelection, EditorState, Facet, MapMode, RangeSet, RangeSetBuilder, StateEffect, StateField, type Extension, type Range, type SelectionRange } from "@codemirror/state";
+import { EditorSelection, EditorState, Facet, MapMode, RangeSet, RangeSetBuilder, StateEffect, StateField, type Extension, type Range, type SelectionRange, type Text } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, keymap, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 import type { Asset } from "@loom/core";
 import { isCanvasFile } from "../../../shared/canvas.ts";
@@ -13,12 +13,12 @@ import { matchBlockMath, matchInlineMath, renderMath } from "./math.ts";
 import { searchSelection } from "./markdown-find-widgets.ts";
 import { continuedBlockSeparator, focusAfterBlock, paragraphSeparatorEnd } from "./live-block-caret.ts";
 import { codeCopyButton } from "./live-code-copy.ts";
-import { liveReferenceSelectors, pressedReference } from "./live-reference.ts";
+import { liveReferenceSelectors, openReference, pressedReference } from "./live-reference.ts";
 import { enterTable, liveTableAccess, TableWidget, type TableHooks } from "./live-table.ts";
 import { hydrateMermaid } from "./mermaid.ts";
 import { parseTable } from "./table.ts";
 import { editorHeading } from "./editor-heading.ts";
-import { isPassthroughHref } from "./markdown.ts";
+import { inlineMarkdownDestination, isPassthroughHref, markdownHeadingText, markdownReference, markdownReferenceDefinitions, type MarkdownReferenceDefinitions } from "./markdown.ts";
 import { FILE_EXTENSION_CLASS, FILE_LINK_CLASS, fileExtensionLabel, renderAssetEmbed } from "./embed-renderers.ts";
 import { canvasEmbedHeight, canvasEmbedSizing, editingEmbed, htmlEmbedHeights, WikiEmbedWidget } from "./live-embed.ts";
 import { imageLayout, ImageWidget, LIVE_IMAGE_MAX_HEIGHT, liveImageSizing } from "./live-image.ts";
@@ -39,6 +39,18 @@ const hiddenTrail = Decoration.mark({ class: "cm-live-hidden", lead: false });
 
 // CodeMirror samples unmarked text to estimate the height of lines outside the viewport.
 const styledBlockText = Decoration.mark({ class: "cm-live-block-text" });
+const hiddenDefinition = Decoration.replace({ block: true });
+
+// Definitions can be outside the viewport and after the editor's current parse tree.
+const referencesByDocument = new WeakMap<Text, MarkdownReferenceDefinitions | null>();
+function documentReferences(doc: Text): MarkdownReferenceDefinitions | undefined {
+	let references = referencesByDocument.get(doc);
+	if (references === undefined) {
+		references = markdownReferenceDefinitions(doc.toString()) ?? null;
+		referencesByDocument.set(doc, references);
+	}
+	return references ?? undefined;
+}
 
 /** Where the open file is and what the library holds, so a reference can be checked against real files. */
 export interface LiveLibrary {
@@ -398,6 +410,7 @@ const trackDrag = EditorView.domEventHandlers({
 		// A cell of a drawn table is edited on its own and selects nothing in the document.
 		if (event.button !== 0 || (event.target as HTMLElement | null)?.closest(".cm-live-table")) return false;
 		const reference = pressedReference(event);
+		const initialSelection = view.state.selection;
 		// What is open now stays as it is until the button is up: the selection it is about to make does not open anything.
 		view.dispatch({ effects: setPressed.of({ held: revealRanges(view.state).map(({ from, to }) => ({ from, to })) }) });
 		const end = (event: Event) => {
@@ -406,11 +419,12 @@ const trackDrag = EditorView.domEventHandlers({
 			if (!view.state.field(pressState, false)) return;
 			const link = event instanceof MouseEvent ? reference?.(event) : null;
 			// The symbols at the edges of what was swept over are part of it, as it looked while it was dragged.
-			const selection = snapToSymbols(view.state);
+			// A web link leaves the caret where it was.
+			const selection = link?.dataset.href ? initialSelection : snapToSymbols(view.state);
 			view.dispatch({ effects: setPressed.of(null), ...(selection ? { selection } : {}) });
 			// Revealing inline markup can move text to another visual row. Flush the new selection geometry now.
 			if (!view.state.readOnly && !view.state.selection.main.empty) view.coordsAtPos(view.state.selection.main.head);
-			if (link) view.state.facet(handlersFacet)?.openAsset(link.dataset.assetId ?? "", link.dataset.anchor);
+			if (link) openReference(link, view.state.facet(handlersFacet)?.openAsset);
 		};
 		document.addEventListener("mouseup", end, true);
 		window.addEventListener("blur", end);
@@ -527,15 +541,13 @@ export function liveDecorations(state: EditorState, from = 0, to = state.doc.len
 				return false;
 			}
 			if (node.name === "Link") {
-				// `[text](url "title")`: keep the text, hide everything else once the cursor leaves.
-				const marks = node.node.getChildren("LinkMark");
-				const close = marks[1];
-				if (!close || state.doc.sliceString(close.from, close.from + 2) !== "](") return;
-				const url = node.node.getChild("URL");
-				const attributes = url ? linkAttributes(state, state.doc.sliceString(url.from, url.to)) : { class: "cm-live-link" };
-				found.push(Decoration.mark({ attributes }).range(marks[0].to, close.from));
+				const target = markdownLinkTarget(state, node.node);
+				if (!target) return;
+				const attributes = target.href ? linkAttributes(state, target.href) : { class: "cm-live-link" };
+				if (target.title) attributes.title = target.title;
+				if (target.from < target.to) found.push(Decoration.mark({ attributes }).range(target.from, target.to));
 				if (!touched(state, node.from, node.to)) {
-					found.push(hiddenLead.range(marks[0].from, marks[0].to), hiddenTrail.range(close.from, node.to));
+					found.push(hiddenLead.range(node.from, target.from), hiddenTrail.range(target.to, node.to));
 				}
 			}
 		},
@@ -673,12 +685,18 @@ export function liveBlockDecorations(state: EditorState): DecorationSet {
 				if (math && !revealWidgetSource(state, node.from, node.to)) {
 					builder.add(node.from, node.to, Decoration.replace({ widget: new MathWidget(math.tex, true, node.to - node.from), block: true }));
 				}
+			} else if (node.name === "LinkReference" && state.readOnly) {
+				builder.add(node.from, node.to, hiddenDefinition);
 			} else if (node.name === "Table" && node.node.parent?.name === "Document") {
 				const text = state.doc.sliceString(node.from, node.to);
 				const table = parseTable(text);
 				// A table that reads as one is always drawn. A caret in it, or a selection over it, changes nothing.
 				if (table) {
-					const context = state.field(libraryField, false) ?? null;
+					const library = state.field(libraryField, false);
+					const references = text.includes("[") ? documentReferences(state.doc) : undefined;
+					const context = references
+						? { fromRelativePath: library?.fromRelativePath ?? "", lookup: library?.lookup, references }
+						: library ?? null;
 					const widget = new TableWidget(text, table.rows.length, context, (view) => view.state.facet(tableHooksFacet), redrawBlocks);
 					const end = node.from === foldedTable ? paragraphSeparatorEnd(state.doc, node.to) : node.to;
 					builder.add(node.from, end, Decoration.replace({ widget, block: true }));
@@ -705,7 +723,8 @@ const blockDecorations = StateField.define<DecorationSet>({
 			|| transaction.startState.field(focusState, false) !== transaction.state.field(focusState, false);
 		const searchChanged = transaction.startState.field(searchSelection, false) !== transaction.state.field(searchSelection, false);
 		const accessChanged = transaction.startState.readOnly !== transaction.state.readOnly;
-		return transaction.docChanged || treeChanged || redraw || accessChanged || (!transaction.state.readOnly && (transaction.selection || dragChanged || searchChanged)) ? liveBlockDecorations(transaction.state) : value;
+		const libraryChanged = transaction.startState.field(libraryField, false) !== transaction.state.field(libraryField, false);
+		return transaction.docChanged || treeChanged || redraw || accessChanged || libraryChanged || (!transaction.state.readOnly && (transaction.selection || dragChanged || searchChanged)) ? liveBlockDecorations(transaction.state) : value;
 	},
 	provide: (field) => EditorView.decorations.from(field),
 });
@@ -1128,6 +1147,34 @@ function decorateWiki(state: EditorState, context: LiveContext, match: WikiMatch
 	found.push(hiddenTrail.range(labelTo, range.to));
 }
 
+/** Link and image labels use the same reference definitions as the HTML renderer. */
+function markdownLinkTarget(state: EditorState, node: SyntaxNodeRef) {
+	const [open, close, paren] = node.getChildren("LinkMark");
+	if (!open || !close) return undefined;
+	const { doc } = state;
+	const from = open.to;
+	const to = close.from;
+	if (paren) {
+		const url = node.getChild("URL");
+		const title = node.getChild("LinkTitle");
+		const destination = inlineMarkdownDestination(
+			url ? doc.sliceString(url.from, url.to) : "",
+			title ? doc.sliceString(title.from, title.to) : "",
+		);
+		return destination && { ...destination, from, to };
+	}
+	// The Markdown syntax tree also sees the inner brackets of a wiki link as ordinary link syntax.
+	const line = doc.lineAt(node.from);
+	const wikiStart = node.from - line.from - (node.name === "Link" ? 1 : 0);
+	const wiki = wikiStart >= 0 ? matchWikiLink(line.text, wikiStart) : undefined;
+	if (wiki && line.from + wiki.end >= node.to) return undefined;
+
+	const label = node.getChild("LinkLabel");
+	const written = label && label.to > label.from + 2 ? doc.sliceString(label.from + 1, label.to - 1) : doc.sliceString(from, to);
+	const destination = written.trim() && markdownReference(written, documentReferences(doc));
+	return destination ? { ...destination, from, to } : undefined;
+}
+
 /** Ordinary Markdown links use the same resolver as wiki links and the HTML preview. */
 function linkAttributes(state: EditorState, href: string): Record<string, string> {
 	const attributes: Record<string, string> = { class: "cm-live-link" };
@@ -1148,7 +1195,7 @@ function linkAttributes(state: EditorState, href: string): Record<string, string
 	return attributes;
 }
 
-/** `![alt](picture.png)` with a library path shows the picture; an address that is not in the library is flagged. */
+/** Markdown images use the library path or web address resolved from their destination. */
 export function markdownImageDecorations(state: EditorState): DecorationSet {
 	const context = state.field(libraryField, false);
 	if (!context) return Decoration.none;
@@ -1156,11 +1203,10 @@ export function markdownImageDecorations(state: EditorState): DecorationSet {
 	syntaxTree(state).iterate({
 		enter(node) {
 			if (node.name !== "Image") return;
-			const url = node.node.getChild("URL");
-			if (!url) return;
-			const written = state.doc.sliceString(url.from, url.to);
-			const asset = resolveLinkTarget(context.fromRelativePath, written, context.lookup);
-			const remote = asset === null && /^https?:/i.test(written);
+			const target = markdownLinkTarget(state, node.node);
+			if (!target?.href) return;
+			const asset = resolveLinkTarget(context.fromRelativePath, target.href, context.lookup);
+			const remote = asset === null && /^https?:/i.test(target.href);
 			if (asset === null && !remote) return;
 			const line = state.doc.lineAt(node.from);
 			const block = node.to <= line.to && node.node.parent?.parent?.name === "Document"
@@ -1168,8 +1214,13 @@ export function markdownImageDecorations(state: EditorState): DecorationSet {
 			const from = block ? line.from : node.from;
 			const to = block ? line.to : node.to;
 			if ((asset || remote) && !touched(state, from, to)) {
-				const alt = state.doc.sliceString(node.from + 2, state.doc.sliceString(node.from, node.to).indexOf("](") + node.from);
-				const widget = new ImageWidget(asset ? assetPreviewUrl(asset) : written, alt, block, state);
+				const alt = markdownHeadingText(state.doc.sliceString(target.from, target.to)).label;
+				let parent = node.node.parent;
+				while (parent && parent.name !== "Link") parent = parent.parent;
+				const destination = parent && markdownLinkTarget(state, parent);
+				const attributes = destination?.href ? linkAttributes(state, destination.href) : undefined;
+				const link = attributes && { assetId: attributes["data-asset-id"], anchor: attributes["data-anchor"], href: attributes["data-href"] };
+				const widget = new ImageWidget(asset ? assetPreviewUrl(asset) : target.href, alt, block, state, target.title, link);
 				found.push(Decoration.replace({ widget, block }).range(from, to));
 			} else if (!asset && !remote) {
 				found.push(Decoration.mark({ class: "cm-live-broken" }).range(node.from, node.to));
@@ -1429,12 +1480,7 @@ export const liveClicks = EditorView.domEventHandlers({
 				return true;
 			}
 		}
-		if ((!view.state.readOnly && !(event.metaKey || event.ctrlKey)) || event.button !== 0) return false;
-		const link = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-href]");
-		if (!link?.dataset.href) return false;
-		event.preventDefault();
-		window.open(link.dataset.href, "_blank", "noopener,noreferrer");
-		return true;
+		return false;
 	},
 });
 
