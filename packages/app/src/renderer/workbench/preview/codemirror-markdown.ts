@@ -10,7 +10,7 @@ import type { Asset } from "@loom/core";
 import { liveCodeCopyTheme } from "./live-code-copy.ts";
 import { initialLiveLibrary, liveBlockKeys, liveBlocks, liveClicks, liveDrag, liveEmbeds, liveHandlers, liveImages, liveMarkdown, liveMarkdownTheme, liveTables, setFocused, updateLibrary, type LiveHandlers, type LiveLibrary } from "./live-markdown.ts";
 import { leaveCell, type TableHooks } from "./live-table.ts";
-import { findEditorHeading } from "./editor-heading.ts";
+import { findEditorHeading, markdownHeadingScroll, scrollToEditorHeading } from "./editor-heading.ts";
 import { MarkdownFindPanel, type MarkdownFindLabels } from "./markdown-find.ts";
 import { markdownFindWidgets, searchSelection } from "./markdown-find-widgets.ts";
 import { markdownFormatPlans } from "./markdown-format.ts";
@@ -190,6 +190,7 @@ export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLEle
 		drawSelection({ drawRangeCursor: false }),
 		EditorView.lineWrapping,
 		markdown({ base: markdownLanguage }),
+		markdownHeadingScroll,
 		markdownSectionFolding,
 		syntaxHighlighting(highlight),
 		initialLiveLibrary(library),
@@ -392,7 +393,7 @@ export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLEle
 		},
 		scrollToHeading(anchor) {
 			const position = findEditorHeading(view.state, anchor);
-			if (position !== null) view.dispatch({ selection: { anchor: position }, effects: EditorView.scrollIntoView(position, { y: "start" }) });
+			if (position !== null) scrollToEditorHeading(view, position);
 		},
 		focus: () => view.focus(),
 		destroy: () => {

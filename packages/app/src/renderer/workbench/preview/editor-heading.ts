@@ -1,7 +1,26 @@
 import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { markdownLanguage } from "@codemirror/lang-markdown";
 import type { EditorState, Text } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { markdownHeadingText } from "./markdown.ts";
+
+export const markdownHeadingMargin = 20;
+
+/** Anchor headings by the line box, whose top can differ from the caret inside the rendered heading. */
+export const markdownHeadingScroll = EditorView.scrollHandler.of((view, range, { y, yMargin }) => {
+	if (y !== "start") return false;
+	const { scrollDOM } = view;
+	const headingTop = view.documentTop + view.lineBlockAt(range.head).top;
+	scrollDOM.scrollTop += (headingTop - scrollDOM.getBoundingClientRect().top - yMargin) / view.scaleY;
+	return true;
+});
+
+export function scrollToEditorHeading(view: EditorView, position: number): void {
+	view.dispatch({
+		selection: { anchor: position },
+		effects: EditorView.scrollIntoView(position, { y: "start", yMargin: markdownHeadingMargin }),
+	});
+}
 
 export function editorHeadingLevel(name: string): number | null {
 	const match = /^(?:ATX|Setext)Heading([1-6])$/.exec(name);

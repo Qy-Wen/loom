@@ -1,6 +1,16 @@
 import { copyFile, mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { Locator } from "@playwright/test";
 import { expect, test } from "./loom.ts";
+
+async function expectHeadingBelowToolbar(heading: Locator): Promise<void> {
+	await expect.poll(() => heading.evaluate((element) => {
+		const scrollerTop = element.closest(".cm-scroller")!.getBoundingClientRect().top;
+		const toolbarBottom = element.closest(".markdown-workbench")!.querySelector(".document-toolbar")!.getBoundingClientRect().bottom;
+		return element.getBoundingClientRect().top - Math.max(scrollerTop, toolbarBottom);
+	})).toBeGreaterThanOrEqual(12);
+	await expect(heading).toBeInViewport({ ratio: 1 });
+}
 
 test("links in Markdown reading mode open the file and offscreen headings, and a missing target is marked as an error", async ({ loomPage, electronApp, unopenedLibraryRoot: root }) => {
 	test.skip(!electronApp, "isolated Electron required");
@@ -18,9 +28,14 @@ test("links in Markdown reading mode open the file and offscreen headings, and a
 		"[[#页脚]]",
 		"",
 		...Array.from({ length: 80 }, (_, index) => `填充 ${index}\n`),
-		"## 页脚",
+		"# 页脚",
+		"",
+		...Array.from({ length: 40 }, (_, index) => `后续 ${index}\n`),
 	].join("\n"));
-	await writeFile(join(root, "产品", "说明.md"), ["# 说明正文", "", ...Array.from({ length: 80 }, (_, index) => `填充 ${index}\n`), "## 结尾"].join("\n"));
+	await writeFile(join(root, "产品", "说明.md"), [
+		"# 说明正文", "", ...Array.from({ length: 80 }, (_, index) => `填充 ${index}\n`),
+		"# 结尾", "", ...Array.from({ length: 40 }, (_, index) => `后续 ${index}\n`),
+	].join("\n"));
 	await electronApp!.evaluate(({ dialog }, path) => {
 		const original = dialog.showOpenDialog;
 		dialog.showOpenDialog = (async () => {
@@ -63,14 +78,14 @@ test("links in Markdown reading mode open the file and offscreen headings, and a
 	await loomPage.getByRole("button", { name: "Reading mode", exact: true }).click();
 	await body.locator("[data-anchor][data-asset-id]").filter({ hasText: "结尾" }).click();
 	await expect(body).toHaveAttribute("aria-label", "Edit 说明.md");
-	await expect(body.getByRole("heading", { name: "结尾" })).toBeInViewport();
+	await expectHeadingBelowToolbar(body.getByRole("heading", { name: "结尾" }));
 
 	// A link to a heading of the same file scrolls within it.
 	await tree.locator(".asset-row").filter({ hasText: "脚本.md" }).first().click();
 	await expect(body.getByRole("heading", { name: "页脚" })).not.toBeInViewport();
 	await loomPage.getByRole("button", { name: "Reading mode", exact: true }).click();
 	await body.locator("[data-anchor]:not([data-asset-id])").click();
-	await expect(body.getByRole("heading", { name: "页脚" })).toBeInViewport();
+	await expectHeadingBelowToolbar(body.getByRole("heading", { name: "页脚" }));
 });
 
 test("full reference links open in the editor, reading mode and tables", async ({ loomPage: page, electronApp }) => {

@@ -1,8 +1,9 @@
 import type { Text } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import type { EditorView } from "@codemirror/view";
 import { useDeferredValue, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { Messages } from "../../../shared/locale.ts";
 import { useLocale } from "../../locale.tsx";
+import { markdownHeadingMargin, scrollToEditorHeading } from "./editor-heading.ts";
 import { markdownHeadings, type MarkdownHeading } from "./markdown.ts";
 
 interface OutlineEntry extends MarkdownHeading {
@@ -65,8 +66,6 @@ function OutlineRow({ entry, currentLine, labels, onJump }: Omit<OutlineListProp
 	</li>;
 }
 
-const headingMargin = 20;
-
 export function MarkdownOutline({ view, doc }: { view: EditorView; doc: Text }): React.JSX.Element {
 	const { t } = useLocale();
 	const indexedDoc = useDeferredValue(doc);
@@ -89,7 +88,7 @@ export function MarkdownOutline({ view, doc }: { view: EditorView; doc: Text }):
 					if (block.bottom >= top && block.top <= top + scrollDOM.clientHeight) return jumped;
 				}
 				recentJump.current = null;
-				const from = view.lineBlockAtHeight(top + headingMargin + 1).from;
+				const from = view.lineBlockAtHeight(top + markdownHeadingMargin + 1).from;
 				const line = atEnd ? indexedDoc.lines : indexedDoc.lineAt(from).number;
 				return entries.findLast((entry) => entry.line <= line)?.line ?? null;
 			},
@@ -114,7 +113,7 @@ export function MarkdownOutline({ view, doc }: { view: EditorView; doc: Text }):
 		const position = currentDoc.line(line).from;
 		recentJump.current = line;
 		setCurrentLine(line);
-		view.dispatch({ selection: { anchor: position }, effects: EditorView.scrollIntoView(position, { y: "start", yMargin: headingMargin }) });
+		scrollToEditorHeading(view, position);
 		view.focus();
 	}
 
