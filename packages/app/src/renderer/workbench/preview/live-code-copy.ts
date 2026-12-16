@@ -61,15 +61,16 @@ export const codeCopyButton = Decoration.widget({ widget: new CodeCopyWidget(), 
 
 export const liveCodeCopyTheme = EditorView.theme({
 	".cm-live-codeblock:is([data-code-language], :has(.cm-live-code-copy))": { minBlockSize: "30px" },
-	".cm-live-codeblock:has(.cm-live-code-copy)": { paddingInlineEnd: "38px" },
+	".cm-live-codeblock:has(.cm-live-code-copy)": { "--markdown-code-inset-end": "38px" },
 	".cm-live-fence[data-code-language]::after": {
-		content: "attr(data-code-language)", position: "absolute", insetBlockStart: "50%", insetInline: "14px 38px",
+		content: "attr(data-code-language)", position: "absolute", insetBlockStart: "50%",
+		insetInline: "calc(14px - var(--markdown-code-inset-start)) calc(38px - var(--markdown-code-inset-end))",
 		translate: "0 -50%", textBox: "trim-both cap text", lineHeight: "1.2",
 		color: "var(--lm-text-muted)", fontSize: "var(--lm-text-size-xs)", textTransform: "lowercase",
 		whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", pointerEvents: "none",
 	},
 	".cm-live-code-copy": {
-		position: "absolute", insetBlockStart: "2px", insetInlineEnd: "6px",
+		position: "absolute", insetBlockStart: "2px", insetInlineEnd: "calc(6px - var(--markdown-code-inset-end))",
 		zIndex: "var(--lm-z-raised)", userSelect: "none",
 	},
 	".cm-live-code-copy > button": {

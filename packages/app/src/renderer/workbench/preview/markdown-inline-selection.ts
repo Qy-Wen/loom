@@ -59,9 +59,10 @@ function selectionOnLine(view: EditorView, line: Element, selection: SelectionRa
 	for (const rect of selected) rowAt(rect)?.selected.push(rect);
 
 	const bounds = line.getBoundingClientRect();
+	const continuesAbove = selection.from < from;
+	const continuesBelow = selection.to > to;
 	// A blank paragraph separator should not stretch the preceding text to the right margin.
-	const boundsBelow = selection.to > to && view.state.doc.lineAt(to + 1).text.trim() !== "";
-	const boundsAbove = selection.from < from;
+	const fillToFollowingLine = continuesBelow && view.state.doc.lineAt(to + 1).text.trim() !== "";
 	const selectedRows = rows.filter((row) => row.selected.length > 0);
 	const directions = view.bidiSpans(view.state.doc.lineAt(from));
 	const direction = directions.length === 1 ? directions[0]!.dir : null;
@@ -71,9 +72,9 @@ function selectionOnLine(view: EditorView, line: Element, selection: SelectionRa
 		const rowIndex = rows.indexOf(row);
 		const above = rows[rowIndex - 1];
 		const below = rows[rowIndex + 1];
-		// Split the gaps at the same positions whether or not the neighboring row is selected.
-		const top = above ? (above.bottom + row.top) / 2 : wraps ? bounds.top : row.top;
-		const bottom = below ? (row.bottom + below.top) / 2 : wraps ? bounds.bottom : row.bottom;
+		// Split wrapped row gaps in half. Join across the line box when the selection spans multiple lines.
+		const top = above ? (above.bottom + row.top) / 2 : (wraps || continuesAbove) ? bounds.top : row.top;
+		const bottom = below ? (row.bottom + below.top) / 2 : (wraps || continuesBelow) ? bounds.bottom : row.bottom;
 		const add = (left: number, right: number) => {
 			markers.push(new RectangleMarker(fillClass, left - origin.left, top - origin.top, right - left, bottom - top));
 		};
@@ -81,8 +82,8 @@ function selectionOnLine(view: EditorView, line: Element, selection: SelectionRa
 			for (const rect of row.selected) add(rect.left, rect.right);
 			continue;
 		}
-		const before = index > 0 || boundsAbove;
-		const after = index < selectedRows.length - 1 || boundsBelow;
+		const before = index > 0 || continuesAbove;
+		const after = index < selectedRows.length - 1 || fillToFollowingLine;
 		const left = Math.min(...row.selected.map((rect) => rect.left), (direction === Direction.LTR ? before : after) ? bounds.left : Infinity);
 		const right = Math.max(...row.selected.map((rect) => rect.right), (direction === Direction.LTR ? after : before) ? bounds.right : -Infinity);
 		add(left, right);

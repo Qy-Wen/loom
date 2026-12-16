@@ -554,7 +554,10 @@ export function liveDecorations(state: EditorState, from = 0, to = state.doc.len
 	for (const [start, quote] of quotes) {
 		// One bar for each level of nesting, drawn as a background so the line's own text stays untouched.
 		const bars = Array.from({ length: quote.depth }, (_, level) => `linear-gradient(var(--lm-border-strong), var(--lm-border-strong)) ${level * 16}px 0 / 3px 100% no-repeat`).join(", ");
-		found.push(Decoration.line({ class: "cm-live-quote", attributes: { style: `padding-left:${quote.depth * 16}px;background:${bars}` } }).range(start));
+		found.push(Decoration.line({
+			class: "cm-live-quote",
+			attributes: { style: `--markdown-quote-indent:${quote.depth * 16}px;background:${bars};background-origin:border-box` },
+		}).range(start));
 		if (!onLine(start)) for (const mark of quote.marks) found.push(hiddenLead.range(mark.from, mark.to));
 	}
 	const context = state.field(libraryField, false);
@@ -1313,17 +1316,23 @@ export const liveMarkdownTheme = EditorView.theme({
 	[referencesInContent.join(", ")]: { cursor: "pointer" },
 	[referencesInContent.map((selector) => `${selector}:hover`).join(", ")]: { textDecorationThickness: "2px" },
 	".cm-live-image": { maxWidth: "100%", maxHeight: `${LIVE_IMAGE_MAX_HEIGHT}px`, width: "auto", height: "auto", borderRadius: "var(--lm-radius-sm)", verticalAlign: "middle" },
+	// CodeMirror borrows the first rendered line's padding for every selection row. Keep
+	// indents in the line border so a quote or code block entering the viewport cannot shift them.
 	".cm-live-codeblock": {
+		"--markdown-code-inset-start": "var(--markdown-quote-indent, 14px)",
+		"--markdown-code-inset-end": "14px",
 		position: "relative",
 		fontFamily: "var(--lm-font-mono)",
 		fontSize: "0.88em",
-		padding: "0 14px",
+		borderInlineStart: "var(--markdown-code-inset-start) solid transparent",
+		borderInlineEnd: "var(--markdown-code-inset-end) solid transparent",
 	},
 	// CodeMirror draws selection at -2 in the scroller. Paint the code background below it and the text above it.
 	".cm-live-codeblock::before": {
 		content: '""',
 		position: "absolute",
-		inset: "0",
+		insetBlock: "0",
+		insetInline: "calc(-1 * var(--markdown-code-inset-start)) calc(-1 * var(--markdown-code-inset-end))",
 		zIndex: "-3",
 		backgroundColor: "var(--lm-surface-hover)",
 		borderRadius: "inherit",
@@ -1331,7 +1340,10 @@ export const liveMarkdownTheme = EditorView.theme({
 	},
 	".cm-live-codeblock-first": { borderTopLeftRadius: "var(--lm-radius-sm)", borderTopRightRadius: "var(--lm-radius-sm)" },
 	".cm-live-codeblock-last": { borderBottomLeftRadius: "var(--lm-radius-sm)", borderBottomRightRadius: "var(--lm-radius-sm)" },
-	".cm-live-fence": { height: "0.7em", lineHeight: "0.7em", overflow: "hidden" },
+	".cm-live-fence": { height: "0.7em", lineHeight: "0.7em" },
+	"@supports (overflow-clip-margin: border-box)": {
+		".cm-live-fence": { overflow: "clip", overflowClipMargin: "border-box" },
+	},
 	".cm-live-math": { cursor: "text" },
 	".cm-live-math-block": { padding: "0.4em 0", overflowX: "auto", textAlign: "center" },
 	".cm-live-math-source": { fontFamily: "var(--lm-font-mono)", fontSize: "0.9em", color: "var(--lm-text-secondary)" },
@@ -1448,7 +1460,7 @@ export const liveMarkdownTheme = EditorView.theme({
 	".cm-live-table-frame[hidden]": { display: "none" },
 	".cm-live-table:hover .cm-live-table-add-row, .cm-live-table:hover .cm-live-table-add-column, .cm-live-table:focus-within .cm-live-table-add-row, .cm-live-table:focus-within .cm-live-table-add-column": { opacity: "1" },
 	".cm-live-table-add-row:hover, .cm-live-table-add-column:hover": { backgroundColor: "var(--lm-surface-hover)", color: "var(--lm-text-primary)" },
-	".cm-live-quote": { color: "var(--lm-text-secondary)" },
+	".cm-live-quote": { color: "var(--lm-text-secondary)", borderLeft: "var(--markdown-quote-indent) solid transparent" },
 	".cm-live-bullet": { display: "inline-block", width: "1em", textAlign: "center", color: "var(--lm-text-secondary)" },
 	".cm-live-checkbox": {
 		display: "inline-block",

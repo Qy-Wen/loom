@@ -587,6 +587,34 @@ test("a wrapped Markdown selection keeps flat row edges during and after draggin
 	await expect.poll(async () => (await paint()).unpainted).toBe("");
 });
 
+test("a selected line with inline code meets the highlights on both sides", async ({ loomPage, electronApp }) => {
+	test.skip(!electronApp, "isolated Electron required");
+	const root = (await loomPage.evaluate(() => window.loom.getLibrarySnapshot())).rootPath!;
+	const filename = "selection-gap.md";
+	const text = "Start here.\n\nThis line includes `inline code`.\n\nEnd here.";
+	await writeFile(join(root, filename), text);
+	await loomPage.locator(".library-sidebar .asset-row").filter({ hasText: filename }).click();
+	await loomPage.getByRole("button", { name: "Reading mode", exact: true }).click();
+	const content = loomPage.locator(".markdown-editor-input .cm-content");
+	const middle = content.locator(".cm-line").filter({ hasText: "This line includes" });
+	await expect(middle.locator(".cm-live-code")).toBeVisible();
+	const start = (await content.getByText("Start here.", { exact: true }).boundingBox())!;
+	const end = (await content.getByText("End here.", { exact: true }).boundingBox())!;
+	await loomPage.mouse.move(start.x + 1, start.y + start.height / 2);
+	await loomPage.mouse.down();
+	await loomPage.mouse.move(end.x + 120, end.y + end.height / 2, { steps: 5 });
+	await loomPage.mouse.up();
+	await expect.poll(() => loomPage.evaluate(() => getSelection()?.toString())).toBe(text);
+	await expect.poll(() => middle.evaluate((line) => {
+		const { top, bottom } = line.getBoundingClientRect();
+		const center = (top + bottom) / 2;
+		return [...line.closest(".cm-editor")!.querySelectorAll(".cm-markdown-inline-selection-fill")]
+			.map((fill) => fill.getBoundingClientRect())
+			.filter((rect) => rect.top < center && rect.bottom > center)
+			.map((rect) => [Math.round(rect.top - top), Math.round(bottom - rect.bottom)]);
+	})).toEqual([[0, 0]]);
+});
+
 test("a selected blank line uses the full paragraph width below a padded code block", async ({ loomPage, electronApp }) => {
 	test.skip(!electronApp, "isolated Electron required");
 	test.setTimeout(60_000);
@@ -628,6 +656,54 @@ test("a selected blank line uses the full paragraph width below a padded code bl
 	await loomPage.mouse.up();
 	await expect.poll(() => loomPage.evaluate(() => getSelection()?.toString())).toBe(paragraph);
 	await expect.poll(blankEdges).toEqual([{ left: 0, right: 0 }]);
+});
+
+test("scrolling past a code block keeps the same Markdown selection edges", async ({ loomPage, electronApp }) => {
+	test.skip(!electronApp, "isolated Electron required");
+	const root = (await loomPage.evaluate(() => window.loom.getLibrarySnapshot())).rootPath!;
+	const filename = "scroll-selection.md";
+	const selected = "Start here with `inline code`.\nThe selected middle line.\nEnd here.";
+	await writeFile(join(root, filename), [
+		"```ts\nconst example = 1;\n```\n",
+		...Array.from({ length: 30 }, (_, i) => `Line before selection ${i + 1}.`),
+		selected,
+		...Array.from({ length: 80 }, (_, i) => `Line after selection ${i + 1}.`),
+	].join("\n"));
+	await loomPage.locator(".library-sidebar .asset-row").filter({ hasText: filename }).click();
+	const content = loomPage.locator(".markdown-editor-input .cm-content");
+	const scroller = loomPage.locator(".markdown-editor-input .cm-scroller");
+	const first = content.locator(".cm-line").first();
+	const start = content.locator(".cm-line").filter({ hasText: "Start here with" });
+	const end = content.getByText("End here.", { exact: true });
+	await scroller.evaluate((element) => { element.scrollTop = 620; });
+	await expect(start).toBeInViewport();
+	await expect(end).toBeInViewport();
+	const from = (await start.boundingBox())!;
+	const to = (await end.boundingBox())!;
+	await loomPage.mouse.move(from.x + 1, from.y + from.height / 2);
+	await loomPage.mouse.down();
+	await loomPage.mouse.move(to.x + 120, to.y + to.height / 2, { steps: 5 });
+	await loomPage.mouse.up();
+	const text = () => loomPage.evaluate(() => getSelection()?.toString());
+	await expect.poll(text).toBe(selected);
+
+	const edges = () => content.getByText("The selected middle line.", { exact: true }).evaluateAll(([line]) => {
+		if (!line) return [];
+		const { left, right, top, bottom } = line.getBoundingClientRect();
+		const center = (top + bottom) / 2;
+		return [...line.closest(".cm-editor")!.querySelectorAll(".cm-selectionBackground, .cm-markdown-inline-selection-fill")]
+			.filter((marker) => getComputedStyle(marker).visibility !== "hidden")
+			.map((marker) => marker.getBoundingClientRect())
+			.filter((rect) => rect.top < center && rect.bottom > center)
+			.map((rect) => [Math.round(rect.left - left), Math.round(right - rect.right)]);
+	});
+	await scroller.evaluate((element) => { element.scrollTop = 1200; });
+	await expect(first).not.toHaveClass(/cm-live-codeblock/);
+	await expect.poll(edges).toEqual([[0, 0]]);
+	await scroller.evaluate((element) => { element.scrollTop = 0; });
+	await expect(first).toHaveClass(/cm-live-codeblock-first/);
+	await expect.poll(edges).toEqual([[0, 0]]);
+	await expect.poll(text).toBe(selected);
 });
 
 test("a rendered list item fills its wrapped selection rows below a padded code block", async ({ loomPage, electronApp }) => {
