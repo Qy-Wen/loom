@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { expect, saveChatEndpoint, test } from "./loom.ts";
 
-test("assistant citations open and select the referenced Markdown and text lines", async ({ loomPage: page, electronApp }) => {
+test("assistant citations select referenced lines and keep the current Markdown mode", async ({ loomPage: page, electronApp }) => {
 	test.skip(!electronApp, "isolated Electron required");
 	const snapshot = () => page.evaluate(() => window.loom.getLibrarySnapshot());
 	await expect.poll(async () => (await snapshot()).rootPath).toBeTruthy();
@@ -65,11 +65,28 @@ test("assistant citations open and select the referenced Markdown and text lines
 		await expect(page.locator(".text-preview")).toBeVisible();
 
 		const selectedText = () => page.evaluate(() => window.getSelection()?.toString());
-		await reply.getByRole("button", { name: `report.md · Lines ${markdownLine}–${markdownLine + 1}`, exact: true }).click();
-		await expect(page.locator(".cm-content").getByText("The cited paragraph starts here.", { exact: true })).toBeInViewport();
+		const paragraph = reply.getByRole("button", { name: `report.md · Lines ${markdownLine}–${markdownLine + 1}`, exact: true });
+		const table = reply.getByRole("button", { name: `report.md · Line ${tableLine}`, exact: true });
+		const markdownEditor = page.locator(".markdown-workbench .cm-editor");
+		await paragraph.click();
+		await expect(markdownEditor).toHaveClass(/\bcm-markdown-edit\b/);
+		await expect(markdownEditor.getByText("The cited paragraph starts here.", { exact: true })).toBeInViewport();
 		await expect.poll(selectedText).toBe(markdownQuote);
-		await reply.getByRole("button", { name: `report.md · Line ${tableLine}`, exact: true }).click();
-		await expect(page.locator(".cm-content").getByText(tableQuote, { exact: true })).toBeInViewport();
+
+		await page.locator(".library-sidebar .asset-row").filter({ hasText: "report.md" }).click({ button: "middle" });
+		await expect(page.getByRole("tab", { name: "report.md", exact: true })).toHaveAccessibleDescription("Pinned tab");
+		await page.getByRole("button", { name: "Reading mode", exact: true }).click();
+		await reply.getByRole("button", { name: "Open notes", exact: true }).click();
+		await expect(page.locator(".text-preview")).toBeVisible();
+		await table.click();
+		await expect(markdownEditor).toHaveClass(/\bcm-markdown-read\b/);
+		await expect(markdownEditor.getByRole("cell", { name: "The cited table row", exact: true })).toBeInViewport();
+
+		await page.getByRole("button", { name: "Edit mode", exact: true }).click();
+		await page.getByRole("button", { name: "Source mode", exact: true }).click();
+		await table.click();
+		await expect(markdownEditor).toHaveClass(/\bcm-markdown-source\b/);
+		await expect(markdownEditor.getByText(tableQuote, { exact: true })).toBeInViewport();
 		await expect.poll(selectedText).toBe(tableQuote);
 
 		await reply.getByRole("button", { name: "notes.txt · Line 101", exact: true }).click();

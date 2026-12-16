@@ -155,12 +155,7 @@ export function MarkdownEditor({ asset, assets, documents, favorite, onToggleFav
 			},
 			restore: (place) => {
 				if ("heading" in place) editor.scrollToHeading(place.heading);
-				else if ("lines" in place) {
-					if (place.lines.startLine > view.state.doc.lines) return;
-					setPreferredMode("source");
-					editor.setMode(markdownAccess(save.byteLength) === "read" ? "read-source" : "source");
-					selectSourceLines(view, place.lines);
-				}
+				else if ("lines" in place) selectSourceLines(view, place.lines);
 				else if ("selection" in place) restoreEditorLocation(view, place);
 			},
 		});
