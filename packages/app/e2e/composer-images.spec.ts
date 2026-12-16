@@ -1,4 +1,4 @@
-import { copyFile, mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -17,15 +17,13 @@ function reply(response: ServerResponse, text: string, finish = true): void {
 	if (finish) response.end(chunk({}, "stop") + "data: [DONE]\n\n");
 }
 
-async function pasteImage(page: Page, data: string, kind: "paste" | "drop" = "paste"): Promise<void> {
-	await page.getByTestId("chat-composer-editor").evaluate((editor, { data, kind }) => {
+async function pasteImage(page: Page, data: string): Promise<void> {
+	await page.getByTestId("chat-composer-editor").evaluate((editor, data) => {
 		const file = new File([Uint8Array.from(atob(data), (c) => c.charCodeAt(0))], "clipboard.png", { type: "image/png" });
 		const transfer = new DataTransfer(); transfer.items.add(file);
-		editor.dispatchEvent(kind === "paste"
-			? new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true })
-			: new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }));
-	}, { data, kind });
-	await expect(page.getByTestId("chat-composer-editor").locator("[data-asset-id]")).toHaveCount(1);
+		editor.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+	}, data);
+	await expect(page.getByRole("button", { name: "Remove clipboard.png", exact: true })).toBeVisible();
 }
 
 function lastUser(request: Request) {
@@ -33,7 +31,7 @@ function lastUser(request: Request) {
 }
 
 for (const source of ["paste", "drop", "library", "external"] as const) {
-	test(`composer ${source} sends an image and its library reference directly, then plain text sends no stale image`, async ({ loomPage, electronApp }) => {
+	test(`composer ${source} sends one image, saves it in history, and clears the draft`, async ({ loomPage, electronApp }) => {
 		test.skip(Boolean(process.env.LOOM_CDP_URL?.trim()), "isolated user data and library required");
 		const data = (await readFile(fixture)).toString("base64");
 		const requests: Request[] = [];
@@ -50,34 +48,70 @@ for (const source of ["paste", "drop", "library", "external"] as const) {
 			await loomPage.getByRole("button", { name: "New session", exact: true }).click();
 			await expect(loomPage.getByRole("button", { name: "New session", exact: true })).toBeEnabled();
 			const session = (await loomPage.evaluate(() => window.loom.listSessions())).find((row) => !before.some((old) => old.id === row.id))!;
-			if (source === "paste" || source === "drop") await pasteImage(loomPage, data, source);
+			const root = (await loomPage.evaluate(() => window.loom.getLibrarySnapshot())).rootPath!;
+			const rootEntries = (await readdir(root)).sort();
+			const filename = source === "paste" ? "clipboard.png" : `composer-${source}.png`;
+			const composer = loomPage.getByTestId("chat-composer-editor");
+			const chips = composer.locator("[data-asset-id]");
+			if (source === "paste") await pasteImage(loomPage, data);
 			else {
-				const root = await loomPage.evaluate(async () => (await window.loom.getLibrarySnapshot()).rootPath);
-				const path = join(source === "library" ? root! : temp, `composer-${source}.png`);
+				const path = join(source === "library" ? root : temp, filename);
 				await copyFile(fixture, path);
-				if (source === "library") await loomPage.evaluate((path) => window.loom.importComposerFiles([path]), path);
-				await electronApp!.evaluate(({ dialog }, path) => {
-					const original = dialog.showOpenDialog;
-					dialog.showOpenDialog = (async () => {
-						dialog.showOpenDialog = original;
-						return { canceled: false, filePaths: [path] };
-					}) as typeof dialog.showOpenDialog;
-				}, path);
-				await loomPage.getByRole("button", { name: "Add", exact: true }).click();
-				await loomPage.getByRole("menuitem", { name: source === "library" ? "Library file" : "External file", exact: true }).click();
-				await expect(loomPage.getByTestId("chat-composer-editor").locator("[data-asset-id]")).toHaveCount(1);
+				if (source === "drop") {
+					await loomPage.evaluate(() => {
+						const input = document.createElement("input");
+						input.type = "file";
+						input.hidden = true;
+						input.id = "native-drop-source";
+						document.body.append(input);
+					});
+					await loomPage.locator("#native-drop-source").setInputFiles(path);
+					await composer.evaluate((editor) => {
+						const input = document.querySelector<HTMLInputElement>("#native-drop-source")!;
+						const file = input.files![0]!;
+						if (!window.loom.pathForFile(file)) throw new Error("Missing native file path");
+						const transfer = new DataTransfer();
+						transfer.items.add(file);
+						editor.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }));
+						input.remove();
+					});
+				} else {
+					if (source === "library") await loomPage.evaluate((path) => window.loom.importComposerFiles([path]), path);
+					await electronApp!.evaluate(({ dialog }, path) => {
+						const original = dialog.showOpenDialog;
+						dialog.showOpenDialog = (async () => {
+							dialog.showOpenDialog = original;
+							return { canceled: false, filePaths: [path] };
+						}) as typeof dialog.showOpenDialog;
+					}, path);
+					await loomPage.getByRole("button", { name: "Add", exact: true }).click();
+					await loomPage.getByRole("menuitem", { name: source === "library" ? "Library file" : "External file", exact: true }).click();
+				}
 			}
-			const assetId = await loomPage.getByTestId("chat-composer-editor").locator("[data-asset-id]").getAttribute("data-asset-id");
+			await expect(chips).toHaveCount(source === "library" ? 1 : 0);
+			if (source !== "library") {
+				await expect(loomPage.getByRole("button", { name: `Remove ${filename}`, exact: true })).toBeVisible();
+				if (source !== "paste") await rm(join(temp, filename));
+			}
+			const assetId = source === "library" ? await chips.getAttribute("data-asset-id") : null;
 			await expect(loomPage.getByRole("status").filter({ hasText: "does not accept images" })).toHaveCount(0);
 			await loomPage.getByTestId("chat-composer-editor").press("Enter");
 			await expect(loomPage.getByText(`COMPOSER_${source}_1`, { exact: true }).first()).toBeVisible();
 			expect(requests).toHaveLength(1);
 			expect(lastUser(requests[0]!).content).toEqual(expect.arrayContaining([
-				expect.objectContaining({ type: "text", text: expect.stringContaining(`asset_id: ${assetId}`) }),
 				{ type: "image_url", image_url: { url: `data:image/png;base64,${data}` } },
 			]));
 			const snapshot = await loomPage.evaluate(() => window.loom.getLibrarySnapshot());
-			expect(snapshot.assets.some((asset) => asset.assetId === assetId)).toBe(true);
+			const content = JSON.stringify(lastUser(requests[0]!).content);
+			if (assetId) {
+				expect(snapshot.assets.some((asset) => asset.assetId === assetId)).toBe(true);
+				expect(content).toContain(`asset_id: ${assetId}`);
+			} else {
+				expect(snapshot.assets.some((asset) => asset.relativePath.endsWith(filename))).toBe(false);
+				expect((await readdir(root)).sort()).toEqual(rootEntries);
+				expect(content).not.toContain("asset_id:");
+				await expect(loomPage.getByTestId("chat-user-message").first().getByRole("img", { name: filename })).toBeVisible();
+			}
 			const record = await loomPage.evaluate((id) => window.loom.getSession(id), session.id);
 			const user = record.messages.find((message) => message.role === "user")!;
 			expect(user.content).toEqual(expect.arrayContaining([expect.objectContaining({ type: "image", url: expect.stringContaining("loom-asset://chat-image/") })]));
@@ -89,11 +123,17 @@ for (const source of ["paste", "drop", "library", "external"] as const) {
 			await loomPage.reload();
 			await expect(loomPage.getByText(`COMPOSER_${source}_2`, { exact: true }).first()).toBeVisible();
 			expect(requests).toHaveLength(2);
+			if (source !== "library") {
+				const preview = loomPage.getByTestId("chat-user-message").first().getByRole("img", { name: filename });
+				await expect(preview).toBeVisible();
+				await expect.poll(() => preview.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+			}
 			if (source === "paste") {
-				// Editing an image question forks and reconstructs chips from stored text.
+				// An image-only question can be edited and resent after reopening history.
 				const bubble = loomPage.getByTestId("chat-user-message").first();
 				await bubble.hover();
 				await bubble.getByRole("button", { name: "Edit", exact: true }).click();
+				await expect(loomPage.locator(".session-inline-edit").getByRole("button", { name: "Remove clipboard.png" })).toBeVisible();
 				await loomPage.locator(".session-inline-edit").getByRole("button", { name: "Send", exact: true }).click();
 				await expect(loomPage.getByText(`COMPOSER_${source}_3`, { exact: true }).first()).toBeVisible();
 				expect(lastUser(requests[2]!).content).toEqual(expect.arrayContaining([{ type: "image_url", image_url: { url: `data:image/png;base64,${data}` } }]));
@@ -116,7 +156,7 @@ for (const source of ["paste", "drop", "library", "external"] as const) {
 	});
 }
 
-test("a text-only model keeps the library reference and receives an omitted-image placeholder", async ({ loomPage }) => {
+test("a text-only model receives an omitted-image placeholder for a pasted picture", async ({ loomPage }) => {
 	test.skip(Boolean(process.env.LOOM_CDP_URL?.trim()), "isolated user data and library required");
 	const data = (await readFile(fixture)).toString("base64");
 	const requests: Request[] = [];
@@ -136,7 +176,7 @@ test("a text-only model keeps the library reference and receives an omitted-imag
 		await expect(loomPage.getByText("COMPOSER_TEXT_ONLY", { exact: true })).toBeVisible();
 		await expect(loomPage.getByRole("status").filter({ hasText: "does not accept images" })).toHaveCount(0);
 		const content = JSON.stringify(lastUser(requests[0]!).content);
-		expect(content).toContain("asset_id:");
+		expect(content).not.toContain("asset_id:");
 		expect(content).toContain("image omitted: model does not support images");
 		expect(content).not.toContain(data);
 	} finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }

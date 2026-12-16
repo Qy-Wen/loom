@@ -91,7 +91,6 @@ Everything Loom writes to the system temp directory lives under one root, never 
 <os.tmpdir()>/loom/
 ├── vlm-frames/run-*/               -- video frames sent to the VLM; removed after each asset
 ├── audio/run-*/                    -- compressed audio for transcription; removed after each asset
-├── composer/run-*/                 -- staging for clipboard images bound for Inbox/; removed after import
 ├── sandbox/                        -- process-sandbox spec files and spawn helpers
 └── e2e/<pid>/                      -- Electron userData while Playwright runs
 ```

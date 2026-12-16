@@ -1,8 +1,9 @@
 import { createContext, useContext } from "react";
 import type { Message } from "@ag-ui/core";
 import type { ComposerReference, LoomContextUsage, LoomSessionModel, LoomTranscriptMessage, LoomUserAttachment } from "@loom/agent";
+import type { ComposerImageInput } from "@loom/agent/composer-image";
 
-export type PendingEdit = { threadId: string; text: string };
+export type PendingEdit = { threadId: string; text: string; images: ComposerImageInput[] };
 /** Text to place in the composer without sending it. */
 export type DraftRequest = { threadId: string; text: string };
 export type BranchActions = {
@@ -13,7 +14,7 @@ export type BranchActions = {
 	cancelEdit: () => void;
 	/** Open a new conversation holding the history up to and including this reply. */
 	fork: (entryId: string) => void;
-	commitEdit: (text: string, model?: LoomSessionModel) => Promise<void>;
+	commitEdit: (text: string, images: ComposerImageInput[], model?: LoomSessionModel) => Promise<void>;
 };
 
 export type ChatSession = {

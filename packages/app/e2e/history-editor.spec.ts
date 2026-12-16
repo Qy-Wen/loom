@@ -72,7 +72,7 @@ test("history editing shares skills and attachment inputs with the composer", as
 			transfer.items.add(new File([bytes], "pasted.png", { type: "image/png" }));
 			target.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
 		}, image);
-		await expect(editor.getByRole("button", { name: /^\d+-pasted\.png$/ })).toBeVisible();
+		await expect(form.getByRole("button", { name: "Remove pasted.png", exact: true })).toBeVisible();
 
 		await row("selection.md").click();
 		const line = page.getByRole("textbox", { name: "Edit selection.md", exact: true }).getByText("quoted passage", { exact: true });

@@ -10,7 +10,8 @@ import { AgentPermissionSelect } from "./agent-permission.tsx";
 import { ChatViewContext, ComposerActionsContext, useChatSession, type PendingEdit } from "./chat-context.ts";
 import { editableText, placedChips } from "./chat-content.ts";
 import { AddFilesButton, ComposerTextArea } from "./chat-composer-input.tsx";
-import { ComposerImageNotice, useComposerDraft } from "./composer-draft.tsx";
+import { ComposerImageNotice, ComposerImagePreviews, useComposerDraft } from "./composer-draft.tsx";
+import { asDraftImage, composerAttachmentError, draftImageInputs } from "./composer-files.ts";
 import { ContextIndicator } from "./chat-context-usage.tsx";
 import { SessionModelSelect } from "./chat-model-select.tsx";
 import { hasImageAsset } from "./image-support.ts";
@@ -34,13 +35,14 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 	const { t } = useLocale();
 	const { threadId, branch, runError, pendingEdit, editSubmitted, draftRequest, draftApplied, stored, transcript, usage, model, onModelChanged } = useChatSession();
 	const { messages: visible, connecting, threadReady } = useContext(ChatViewContext);
-	const { value, setValue: onChange, assets, actions, dropHandlers, editorRef, error: attachmentError, setError: setAttachmentError, read } = useComposerDraft({ acceptsReferences: branch.editingId === null });
+	const { value, setValue: onChange, assets, images, setImages, removeImage, actions, dropHandlers, editorRef, error: attachmentError, setError: setAttachmentError, read } = useComposerDraft({ acceptsReferences: branch.editingId === null });
 	const [queued, setQueued] = useState<QueuedFollowUp[]>([]);
 	const [compactionFeedback, setCompactionFeedback] = useState<{ result: SessionCompactionResult } | { error: string } | null>(null);
 	const pendingCompactions = useRef(new Set<string>());
 	const [compactionEpoch, setCompactionEpoch] = useState(0);
-	const hasDraft = editableText(value) || assets.length > 0;
-	const bareSlash = value.trim() === "/" && assets.length === 0;
+	const hasAttachments = assets.length > 0 || images.length > 0;
+	const hasDraft = editableText(value) || hasAttachments;
+	const bareSlash = value.trim() === "/" && !hasAttachments;
 	const compacting = useMemo(() => pendingCompactions.current.has(threadId), [compactionEpoch, threadId]);
 	useEffect(() => {
 		setQueued([]);
@@ -55,12 +57,13 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 			const text = pendingEdit.text;
 			const chips = assetRefBlocks(text);
 			try {
-				await window.loom.stageComposerAssets(threadId, chips);
+				await window.loom.stageComposerAssets(threadId, chips, pendingEdit.images);
 			} catch (cause) {
 				editSubmitted(pendingEdit);
 				if (activeThread.current !== pendingEdit.threadId) return;
-				setAttachmentError(cause instanceof Error ? cause.message : t.chat.attachFailed);
+				setAttachmentError(composerAttachmentError(cause, t.chat));
 				onChange(text);
+				setImages(pendingEdit.images.map(asDraftImage));
 				return;
 			}
 			if (activeThread.current !== pendingEdit.threadId) {
@@ -68,16 +71,16 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 				return;
 			}
 			editSubmitted(pendingEdit);
-			void onSubmitMessage(contentWithPlacedAssets(text, chips));
+			void onSubmitMessage(contentWithPlacedAssets(text, chips) || "\u200b");
 		})();
-	}, [pendingEdit, editSubmitted, threadId, threadReady, connecting, isRunning, compacting, onSubmitMessage, onChange, t.chat.attachFailed]);
+	}, [pendingEdit, editSubmitted, threadId, threadReady, connecting, isRunning, compacting, onSubmitMessage, onChange, setImages, t.chat]);
 
 	useLayoutEffect(() => {
 		// A suggestion replaces an empty draft only. Typed text or attached files are never overwritten.
 		if (!draftRequest || draftRequest.threadId !== threadId) return;
 		const editor = editorRef.current;
 		if (!editor) return;
-		if (!readInlineEditor(editor)) onChange(draftRequest.text);
+		if (!readInlineEditor(editor) && !images.length) onChange(draftRequest.text);
 		draftApplied(draftRequest);
 		requestAnimationFrame(() => {
 			const current = editorRef.current;
@@ -116,14 +119,15 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 	running.current = isRunning;
 	const deliver = (shortcut?: "/compact") => {
 		if (submitting.current || pendingCompactions.current.has(threadId)) return;
-		const { text: raw, assets: assetPayload } = read();
+		const { text: raw, assets: assetPayload, images: imagePayload } = read();
 		const text = editableText(raw) ? raw : "";
-		if (!text && assetPayload.length === 0) return;
+		const hasPayloadAttachments = assetPayload.length > 0 || imagePayload.length > 0;
+		if (!text && !hasPayloadAttachments) return;
 		if (!threadReady) {
 			onChange(raw);
 			return;
 		}
-		const command = assetPayload.length === 0 ? raw.trim() : "";
+		const command = hasPayloadAttachments ? "" : raw.trim();
 		if (shortcut && (!command.startsWith("/") || !shortcut.startsWith(raw.trimStart()))) return;
 		if ((shortcut ?? command) === "/compact") {
 			pendingCompactions.current.add(threadId);
@@ -151,27 +155,32 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 		void (async () => {
 			let queuedId: string | null = null;
 			try {
-				await window.loom.stageComposerAssets(threadId, placedChips(assetPayload));
+				await window.loom.stageComposerAssets(threadId, placedChips(assetPayload), await draftImageInputs(imagePayload));
 				if (activeThread.current !== threadId) return;
 				setAttachmentError(null);
 				const body = contentWithPlacedAssets(text, placedChips(assetPayload));
-				if (!running.current) {
+				const sentImageIds = new Set(imagePayload.map((image) => image.id));
+				const clearSent = () => {
 					onChange("");
+					setImages((current) => current.filter((image) => !sentImageIds.has(image.id)));
+				};
+				if (!running.current) {
+					clearSent();
 					void onSubmitMessage(body || "\u200b");
 					return;
 				}
 				queuedId = crypto.randomUUID();
 				const visibleText = stripInlineAssetRefs(body).trim();
-				const label = visibleText || assetPayload.map((asset) => asset.path.split("/").pop() || asset.path).join(", ");
+				const label = visibleText || [...assetPayload.map((asset) => asset.path.split("/").pop() || asset.path), ...imagePayload.map((image) => image.filename)].join(", ");
 				const queued = { id: queuedId, label, ready: false };
 				setQueued((items) => [...items, queued]);
 				await window.loom.followUp(threadId, body, queuedId);
 				setQueued((items) => items.map((item) => item.id === queued.id ? { ...item, ready: true } : item));
-				if (activeThread.current === threadId) onChange("");
+				if (activeThread.current === threadId) clearSent();
 			} catch (cause) {
 				if (activeThread.current !== threadId) return;
 				if (queuedId) setQueued((items) => items.filter((item) => item.id !== queuedId));
-				setAttachmentError(cause instanceof Error ? cause.message : t.chat.attachFailed);
+				setAttachmentError(composerAttachmentError(cause, t.chat));
 				onChange(raw);
 			} finally {
 				submitting.current = false;
@@ -195,7 +204,7 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 				: compactionFeedback && ("error" in compactionFeedback
 					? <ChatError label={t.chat.compaction.failed} message={compactionFeedback.error} />
 					: <div className="session-branch-note" role="status">{t.chat.compaction[compactionFeedback.result]}</div>)}
-			{hasImageAsset(assets) && <ComposerImageNotice model={model} />}
+			{(images.length > 0 || hasImageAsset(assets)) && <ComposerImageNotice model={model} />}
 			{queued.length > 0 && (
 				<section className="session-follow-up" aria-label={t.chat.queued}>
 					<div className="session-follow-up-label">{t.chat.queued}</div>
@@ -210,13 +219,16 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 				</section>
 			)}
 			<ComposerForm
-				editor={<ComposerTextArea
-					value={value}
-					onChange={onChange}
-					compactAvailable={assets.length === 0}
-					compactDisabled={!threadReady || compacting}
-					onCompact={() => deliver("/compact")}
-				/>}
+				editor={<>
+					<ComposerImagePreviews images={images} onRemove={removeImage} />
+					<ComposerTextArea
+						value={value}
+						onChange={onChange}
+						compactAvailable={!hasAttachments}
+						compactDisabled={!threadReady || compacting}
+						onCompact={() => deliver("/compact")}
+					/>
+				</>}
 				leading={<AddFilesButton />}
 				controls={<div className="session-composer-meta">
 					<AgentPermissionSelect />

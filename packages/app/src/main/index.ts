@@ -46,7 +46,7 @@ import { chatRecord } from "./chat/chat-record.ts";
 import { composerAssetsAtSend, takeComposerAssets } from "./composer/composer-assets.ts";
 import { composerAssetsFromPickedFiles, draftsFromAssets } from "./composer/composer-library-pick.ts";
 import { stageComposerInput, takeComposerImages } from "./composer/composer-images.ts";
-import { importComposerFiles } from "./composer/composer-import.ts";
+import { attachComposerFiles, composerFilePaths } from "./composer/composer-import.ts";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, protocol, screen, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from "electron";
 import { applyAppIcon, loadAppIcon } from "./desktop/app-icon.ts";
 import { hasDevTraceSubscriber, publishDevTrace, publishDevTraceLanguage, registerDevTraceIpc } from "./dev-trace-window.ts";
@@ -1105,9 +1105,9 @@ function registerIpc(): void {
 	ipcMain.handle(IPC.compactSession, (_event, id: string) => requireChat().compactSession(id));
 	ipcMain.handle(IPC.openSession, async (_event, id: string) => chatRecord(await requireChat().openSession(id)));
 	ipcMain.handle(IPC.getSession, async (_event, id: string, afterEntryId?: string) => chatRecord(await requireChat().getSession(id, afterEntryId)));
-	ipcMain.handle(IPC.stageComposerAssets, async (_event, id: string, assets: unknown) => {
+	ipcMain.handle(IPC.stageComposerAssets, async (_event, id: string, assets: unknown, images?: unknown) => {
 		if (typeof id !== "string" || !id.trim()) throw new Error("Session is missing");
-		await stageComposerInput(id, assets, (assetId) => localCore.getAssetFilePath(assetId));
+		await stageComposerInput(id, assets, (assetId) => localCore.getAssetFilePath(assetId), images);
 	});
 	ipcMain.handle(IPC.pickComposerLibraryAssets, async (event): Promise<UiSelectionDraft[]> => {
 		const snapshot = await localCore.getLibrarySnapshot();
@@ -1125,12 +1125,18 @@ function registerIpc(): void {
 		if (result.canceled || result.filePaths.length === 0) return [];
 		return composerAssetsFromPickedFiles(snapshot.rootPath, result.filePaths, snapshot.assets);
 	});
-	ipcMain.handle(IPC.importComposerFiles, async (_event, filePaths: unknown, images: unknown): Promise<UiSelectionDraft[]> => {
+	ipcMain.handle(IPC.importComposerFiles, async (_event, filePaths: unknown): Promise<UiSelectionDraft[]> => {
 		const snapshot = await localCore.getLibrarySnapshot();
 		if (!snapshot.rootPath) throw new Error("Open a library first.");
-		return draftsFromAssets(await importComposerFiles(filePaths, images, (paths) => localCore.importExternalFiles(paths)));
+		return draftsFromAssets(await localCore.importExternalFiles(composerFilePaths(filePaths)));
 	});
-	ipcMain.handle(IPC.pickComposerExternalFiles, async (event): Promise<UiSelectionDraft[]> => {
+	const importAttachments = async (paths: string[]) => draftsFromAssets(await localCore.importExternalFiles(paths));
+	ipcMain.handle(IPC.attachComposerFiles, async (_event, filePaths: unknown) => {
+		const { rootPath } = await localCore.getLibrarySnapshot();
+		if (!rootPath) throw new Error("Open a library first.");
+		return attachComposerFiles(rootPath, composerFilePaths(filePaths), importAttachments);
+	});
+	ipcMain.handle(IPC.pickComposerExternalFiles, async (event) => {
 		const snapshot = await localCore.getLibrarySnapshot();
 		if (!snapshot.rootPath) throw new Error("Open a library first.");
 		const owner = BrowserWindow.fromWebContents(event.sender);
@@ -1142,8 +1148,8 @@ function registerIpc(): void {
 		const result = owner
 			? await dialog.showOpenDialog(owner, options)
 			: await dialog.showOpenDialog(options);
-		if (result.canceled || result.filePaths.length === 0) return [];
-		return draftsFromAssets(await localCore.importExternalFiles(result.filePaths));
+		if (result.canceled || result.filePaths.length === 0) return { assets: [], images: [] };
+		return attachComposerFiles(snapshot.rootPath, result.filePaths, importAttachments);
 	});
 	ipcMain.handle(IPC.followUp, (_event, id: string, text: string, clientMessageId?: string) => requireChat().followUp(id, text, clientMessageId));
 	ipcMain.handle(IPC.cancelFollowUp, (_event, id: string, clientMessageId: string) => requireChat().cancelFollowUp(id, clientMessageId));

@@ -2,22 +2,25 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent }
 import type { ComposerReference, LoomSessionModel, LoomUserAttachment } from "@loom/agent";
 import { referenceKey } from "@loom/agent/attachments";
 import { displayAssetRefs, parseComposerAssetInputs } from "@loom/agent/composer-asset";
+import { COMPOSER_IMAGE_MAX_COUNT } from "@loom/agent/composer-image";
 import type { ChatModelView } from "../../shared/chat-models.ts";
-import type { UiSelectionDraft } from "../../shared/ipc.ts";
+import type { ComposerFileAttachments } from "../../shared/ipc.ts";
 import { endLibraryDrag, hasLibraryDrag, readComposerDrag } from "../assets/asset-drag.ts";
 import { useLocale } from "../locale.tsx";
 import { useLibraryAssets, useLibraryFolders, useOpenReference } from "./asset-open.tsx";
 import { useChatSession, type ComposerActions } from "./chat-context.ts";
-import { composerFileInputs } from "./composer-files.ts";
+import { asDraftImage, composerAttachmentError, composerFileInputs, type DraftComposerImage, type StoredMessageImage } from "./composer-files.ts";
 import { hasImageAsset, modelLacksImageInput } from "./image-support.ts";
 import { appendChip, focusInlineEditor, insertChipAtPoint, readInlineEditor, type ChipLabels } from "./inline-asset-text.tsx";
 
 const emptyAssets: readonly LoomUserAttachment[] = [];
+const emptyImages: readonly StoredMessageImage[] = [];
 
-/** Each input owns its text and references until its caller submits them. */
-export function useComposerDraft({ initialText = "", initialAssets = emptyAssets, acceptsReferences, disabled = false }: {
+/** Each input owns its text and attachments until its caller submits them. */
+export function useComposerDraft({ initialText = "", initialAssets = emptyAssets, initialImages = emptyImages, acceptsReferences, disabled = false }: {
 	initialText?: string;
 	initialAssets?: readonly LoomUserAttachment[];
+	initialImages?: readonly StoredMessageImage[];
 	acceptsReferences: boolean;
 	disabled?: boolean;
 }) {
@@ -25,16 +28,18 @@ export function useComposerDraft({ initialText = "", initialAssets = emptyAssets
 	const { threadId, composerAttach, onComposerAttachApplied } = useChatSession();
 	const [draftThread, setDraftThread] = useState(threadId);
 	const [value, setValue] = useState(initialText);
+	const [images, setImages] = useState(() => initialImages.map(asDraftImage));
 	const [error, setError] = useState<string | null>(null);
 	if (draftThread !== threadId) {
 		setDraftThread(threadId);
 		setValue(initialText);
+		setImages(initialImages.map(asDraftImage));
 		setError(null);
 	}
 	const assets = useMemo(() => displayAssetRefs(value, initialAssets), [value, initialAssets]);
 	const editorRef = useRef<HTMLDivElement | null>(null);
-	const active = useRef({ threadId, disabled });
-	active.current = { threadId, disabled };
+	const active = useRef({ threadId, disabled, images });
+	active.current = { threadId, disabled, images };
 	const openReference = useOpenReference();
 	const libraryAssets = useLibraryAssets();
 	const libraryFolders = useLibraryFolders();
@@ -74,7 +79,7 @@ export function useComposerDraft({ initialText = "", initialAssets = emptyAssets
 	}
 
 	function reportError(cause: unknown): void {
-		setError(cause instanceof Error ? cause.message : t.chat.attachFailed);
+		setError(composerAttachmentError(cause, t.chat));
 	}
 
 	useLayoutEffect(() => {
@@ -84,25 +89,38 @@ export function useComposerDraft({ initialText = "", initialAssets = emptyAssets
 		onComposerAttachApplied();
 	}, [acceptsReferences, composerAttach, disabled, threadId, onComposerAttachApplied]);
 
-	async function addFiles(pick: () => Promise<UiSelectionDraft[]>): Promise<void> {
+	async function addFiles(pick: () => Promise<ComposerFileAttachments>): Promise<void> {
 		const editor = editorRef.current;
 		if (!isCurrent(editor)) return;
 		try {
-			const rows = await pick();
-			if (isCurrent(editor)) addReferences(rows.map((row) => ({ ...row, type: "asset_ref" })));
+			const added = await pick();
+			if (!isCurrent(editor)) return;
+			if (active.current.images.length + added.images.length > COMPOSER_IMAGE_MAX_COUNT) {
+				setError(t.chat.imageCountLimit(COMPOSER_IMAGE_MAX_COUNT));
+				return;
+			}
+			addReferences(added.assets.map((row) => ({ ...row, type: "asset_ref" })));
+			if (added.images.length) {
+				const next = [...active.current.images, ...added.images.map(asDraftImage)];
+				active.current.images = next;
+				setImages(next);
+				setError(null);
+			}
 		} catch (cause) {
 			if (isCurrent(editor)) reportError(cause);
 		}
 	}
 
 	function importFiles(files: File[]): void {
-		if (typeof window.loom.importComposerFiles !== "function" || typeof window.loom.pathForFile !== "function") {
+		if (typeof window.loom.attachComposerFiles !== "function" || typeof window.loom.pathForFile !== "function") {
 			setError(t.chat.restartToAttach);
 			return;
 		}
 		void addFiles(async () => {
 			const { paths, images } = await composerFileInputs(files, (file) => window.loom.pathForFile(file));
-			return window.loom.importComposerFiles(paths, images);
+			if (!paths.length) return { assets: [], images };
+			const attached = await window.loom.attachComposerFiles(paths);
+			return { assets: attached.assets, images: [...images, ...attached.images] };
 		});
 	}
 
@@ -113,7 +131,7 @@ export function useComposerDraft({ initialText = "", initialAssets = emptyAssets
 		importFiles,
 		pickLibrary: () => {
 			if (typeof window.loom.pickComposerLibraryAssets !== "function") setError(t.chat.restartToAttachLibrary);
-			else void addFiles(() => window.loom.pickComposerLibraryAssets());
+			else void addFiles(async () => ({ assets: await window.loom.pickComposerLibraryAssets(), images: [] }));
 		},
 		pickExternal: () => {
 			if (typeof window.loom.pickComposerExternalFiles !== "function") setError(t.chat.restartToAttach);
@@ -122,7 +140,7 @@ export function useComposerDraft({ initialText = "", initialAssets = emptyAssets
 	};
 	function read() {
 		const text = editorRef.current ? readInlineEditor(editorRef.current) : value;
-		return { text, assets: displayAssetRefs(text, initialAssets) };
+		return { text, assets: displayAssetRefs(text, initialAssets), images };
 	}
 	const dropHandlers = {
 		onDragOver(event: DragEvent) {
@@ -145,7 +163,30 @@ export function useComposerDraft({ initialText = "", initialAssets = emptyAssets
 			if (!disabled) importFiles(files);
 		},
 	};
-	return { value, setValue, assets, actions, dropHandlers, editorRef, error, setError, read };
+	const removeImage = (id: string) => {
+		setImages((current) => current.filter((image) => image.id !== id));
+		setError(null);
+	};
+	return { value, setValue, assets, images, setImages, removeImage, actions, dropHandlers, editorRef, error, setError, read };
+}
+
+export function ComposerImagePreviews({ images, onRemove, disabled }: {
+	images: readonly DraftComposerImage[];
+	onRemove: (id: string) => void;
+	disabled?: boolean;
+}) {
+	const { t } = useLocale();
+	if (!images.length) return null;
+	return <ul className="session-draft-images" role="list">
+		{images.map((image) => (
+			<li key={image.id} className="session-asset-chip">
+				<img alt="" src={"url" in image ? image.url : `data:${image.mimeType};base64,${image.data}`} />
+				<span title={image.filename}>{image.filename}</span>
+				<button type="button" className="session-asset-chip-remove" aria-label={t.chat.removeNamed(image.filename)}
+					data-tooltip={t.chat.removeNamed(image.filename)} disabled={disabled} onClick={() => onRemove(image.id)}>×</button>
+			</li>
+		))}
+	</ul>;
 }
 
 export function ComposerImageNotice({ model }: { model: LoomSessionModel | undefined }) {

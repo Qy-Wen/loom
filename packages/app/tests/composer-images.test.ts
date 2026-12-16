@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { COMPOSER_IMAGE_MAX_BYTES } from "@loom/agent/composer-image";
 import { stageComposerInput, takeComposerImages } from "../src/main/composer/composer-images.ts";
 import { takeComposerAssets } from "../src/main/composer/composer-assets.ts";
-import { importComposerFiles } from "../src/main/composer/composer-import.ts";
+import { attachComposerFiles } from "../src/main/composer/composer-import.ts";
 import { composerFileInputs } from "../src/renderer/chat/composer-files.ts";
 
 const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0]);
-const chip = { assetId: "image-1", path: "old.png", assetType: "image" };
+const chip = { assetId: "image-1", path: "old.png", assetType: "image" as const };
 const image = { filename: "image.png", mimeType: "image/png" as const, data: png.toString("base64") };
 
 test("staging uses live asset IDs for bytes, deduplicates chips, and consumes images once", async () => {
@@ -62,31 +62,47 @@ test("missing, invalid, oversized, and excess images fail before staging referen
 	} finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test("clipboard bytes and native disk paths are imported together without losing either", async () => {
+test("native images attach as bytes and only library files take the import path", async () => {
+	const root = await mkdtemp(join(tmpdir(), "loom-composer-pick-"));
+	try {
+		const library = join(root, "library");
+		const inside = join(library, "inside.png");
+		const external = join(root, "external.PNG");
+		const notes = join(root, "notes.md");
+		await writeFile(external, png);
+		const attached = await attachComposerFiles(library, [inside, external, notes, external], async (paths) => {
+			assert.deepEqual(paths, [inside, notes]);
+			return [chip];
+		});
+		assert.deepEqual(attached, { assets: [chip], images: [{ ...image, filename: "external.PNG" }] });
+		await writeFile(external, "not an image");
+		await assert.rejects(attachComposerFiles(library, [external, notes], async () => {
+			assert.fail("must validate images before importing other files");
+		}), /JPEG, PNG, GIF, or WebP/);
+	} finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("clipboard screenshots supply image bytes alongside native paths", async () => {
 	const screenshot = new File([png], "screenshot.png", { type: "image/png" });
 	const disk = new File(["text"], "notes.md", { type: "text/markdown" });
 	const payload = await composerFileInputs([disk, screenshot], (file) => file === disk ? "native-file.md" : "");
 	assert.deepEqual(payload, { paths: ["native-file.md"], images: [{ ...image, filename: "screenshot.png" }] });
-	let temporaryPath = "";
-	const imported = await importComposerFiles(payload.paths, payload.images, async (paths) => {
-		assert.equal(paths[0], "native-file.md");
-		temporaryPath = paths[1]!;
-		assert.deepEqual(await readFile(temporaryPath), png);
-		assert.match(temporaryPath, /\.png$/);
-		return ["disk-asset", "screenshot-asset"];
-	});
-	assert.deepEqual(imported, ["disk-asset", "screenshot-asset"]);
-	await assert.rejects(stat(temporaryPath), { code: "ENOENT" });
+	await assert.rejects(composerFileInputs([new File(["no"], "bad.png")], () => ""), /JPEG, PNG, GIF, or WebP/);
 });
 
-test("clipboard imports validate before writes, sanitize portable names, and clean up failures", async () => {
-	await assert.rejects(composerFileInputs([new File(["no"], "bad.png")], () => ""), /JPEG, PNG, GIF, or WebP/);
-	await assert.rejects(importComposerFiles([], [{ ...image, mimeType: "image/jpeg" }], async () => { throw new Error("must not import"); }), /JPEG, PNG, GIF, or WebP/);
-	let temporaryPath = "";
-	await assert.rejects(importComposerFiles([], [{ ...image, filename: "..\\CON:<x>?" }], async (paths) => {
-		temporaryPath = paths[0]!;
-		assert.match(temporaryPath, /0-CON__x__\.png$/);
-		throw new Error("import failed");
-	}), /import failed/);
-	await assert.rejects(stat(temporaryPath), { code: "ENOENT" });
+test("standalone images stage with library images and share the image count limit", async () => {
+	const root = await mkdtemp(join(tmpdir(), "loom-composer-mixed-"));
+	try {
+		const path = join(root, "live.png");
+		await writeFile(path, png);
+		await assert.rejects(stageComposerInput("mixed", [chip], async () => path, [image, image, image, image]), /up to 4/);
+		assert.deepEqual(await takeComposerImages("mixed"), []);
+		assert.deepEqual(await takeComposerAssets("mixed"), []);
+		await stageComposerInput("mixed", [chip], async () => path, [image]);
+		assert.deepEqual(await takeComposerImages("mixed"), [
+			{ ...image, standalone: true },
+			{ ...image, filename: "live.png" },
+		]);
+		assert.equal((await takeComposerAssets("mixed")).length, 1);
+	} finally { await rm(root, { recursive: true, force: true }); }
 });

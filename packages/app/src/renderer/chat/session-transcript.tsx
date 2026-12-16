@@ -3,7 +3,6 @@ import type { Message } from "@ag-ui/core";
 import { ChatError } from "@loom/ag-ui-react";
 import { ChatView } from "@loom/ag-ui-react/chat-view";
 import "@loom/ag-ui-react/markdown.css";
-import type { LoomTranscriptMessage, LoomUserAttachment } from "@loom/agent";
 import { displayAssetRefs, storedAssetRefs } from "@loom/agent/composer-asset";
 import { isChatErrorMessageId } from "../../shared/chat-error.ts";
 import { useLocale } from "../locale.tsx";
@@ -13,16 +12,18 @@ import { useChatSession } from "./chat-context.ts";
 import { ChatEmptyState } from "./chat-empty.tsx";
 import { turnEndReplyIds } from "./chat-turns.ts";
 import { useCommandAllows } from "./command-allows.ts";
+import type { StoredMessageImage } from "./composer-files.ts";
 import { HistoryMessageEditor } from "./history-message-editor.tsx";
 import { InlineMessageBody } from "./inline-asset-text.tsx";
 import { RunActivity } from "./run-activity.tsx";
 import { ToolCallCard } from "./tool-call-views.tsx";
 import { useSessionFind } from "./session-find.tsx";
 
-function messageAssets(entryId: string | undefined, transcript: readonly LoomTranscriptMessage[]): LoomUserAttachment[] {
-	if (!entryId) return [];
-	const message = transcript.find((row) => row.id === entryId);
-	return storedAssetRefs(message && "attachments" in message ? message.attachments : undefined);
+function standaloneImages(content: unknown): StoredMessageImage[] {
+	if (!Array.isArray(content)) return [];
+	return content.filter((part): part is StoredMessageImage =>
+		part?.type === "image" && typeof part.filename === "string"
+		&& typeof part.url === "string" && /^loom-asset:\/\/chat-image\/\d+\/\d+\/\d+$/.test(part.url));
 }
 
 export function SessionTranscript({ messages, isRunning, libraryRoot, findRequest, onCloseFind }: {
@@ -70,13 +71,16 @@ export function SessionTranscript({ messages, isRunning, libraryRoot, findReques
 			markdown,
 			userMessage(message, text) {
 				const entryId = stored.some((row) => row.role === "user" && row.id === message.id) ? message.id : undefined;
-				const assets = displayAssetRefs(text, messageAssets(entryId, transcript));
+				const record = entryId ? transcript.find((row) => row.id === entryId) : undefined;
+				const assets = displayAssetRefs(text, storedAssetRefs(record?.attachments));
+				const images = standaloneImages(record?.content);
 				if (entryId && branch.editingId === entryId) return {
 					replacement: <HistoryMessageEditor
 						key={entryId}
 						model={model}
 						text={text}
 						assets={assets}
+						images={images}
 						busy={branch.busy}
 						error={branch.error}
 						onCancel={branch.cancelEdit}
@@ -84,8 +88,13 @@ export function SessionTranscript({ messages, isRunning, libraryRoot, findReques
 					/>,
 				};
 				return {
-					content: assets.length ? <InlineMessageBody text={text} assets={assets} /> : undefined,
-					actions: entryId && editableText(text) && !branch.busy && <button type="button" aria-label={t.common.edit} data-tooltip={t.common.edit} onClick={() => branch.edit(entryId)}>
+					content: assets.length || images.length ? <>
+						{images.length > 0 && <div className="session-message-images">
+							{images.map(({ filename, url }) => <img key={url} src={url} alt={filename} loading="lazy" />)}
+						</div>}
+						{text && <InlineMessageBody text={text} assets={assets} />}
+					</> : undefined,
+					actions: entryId && (images.length > 0 || editableText(text)) && !branch.busy && <button type="button" aria-label={t.common.edit} data-tooltip={t.common.edit} onClick={() => branch.edit(entryId)}>
 						<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="m14 5 5 5M4 20l4.5-1 11-11a2 2 0 0 0-5-5l-11 11L4 20Z" /></svg>
 					</button>,
 				};

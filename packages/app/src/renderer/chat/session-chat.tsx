@@ -113,9 +113,9 @@ export function SessionChat({
 				setBusy(false);
 			}
 		},
-		async commitEdit(text, model) {
+		async commitEdit(text, images, model) {
 			const entryId = editingRef.current;
-			if (!entryId) return;
+			if (!entryId || activeThread.current !== threadId) return;
 			setBusy(true);
 			setError(null);
 			try {
@@ -123,7 +123,7 @@ export function SessionChat({
 				if (activeThread.current !== threadId) return;
 				editingRef.current = null;
 				setEditingId(null);
-				setPendingEdit({ threadId: record.id, text });
+				setPendingEdit({ threadId: record.id, text, images });
 				onRecord.current(record);
 			} catch (cause) {
 				setError(errorText(cause));

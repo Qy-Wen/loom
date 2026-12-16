@@ -6,12 +6,13 @@ import {
 	ConversationBusy, DurableTrace, TraceStore, type LoomTraceMetric, type LoomTraceRecord, type LoomTraceConversation, type Submission, type SubmissionId, type SubmissionRecord, type Extension,
 	type AgentChange, type CommitObservation, type Conversation, type ConversationId, type Cursor, type EntryId, type EntryRecord, type LiveState, type LoomSessionRecord, type LoomSessionSummary,
 } from "@loom/agent/durable";
-import { contentWithPlacedAssets, implicitSelectionAttachments, foldUserText, titleFromUserText, DEFAULT_SESSION_TITLE, type ComposerReference, type ComposerImageInput, type UiSelectionFields, type LoomAgentOptions, type LoomTool } from "@loom/agent";
+import { contentWithPlacedAssets, implicitSelectionAttachments, foldUserText, titleFromUserText, DEFAULT_SESSION_TITLE, type ComposerReference, type UiSelectionFields, type LoomAgentOptions, type LoomTool } from "@loom/agent";
 import { composerLayoutText } from "@loom/agent/composer-asset";
 import type { Models } from "@earendil-works/pi-ai/models";
 import type { ChatSelection } from "@loom/agent/chat-models";
 import type { AgentPermissionLevel, CommandAllow, ToolGateDecision } from "@loom/agent/tool-permission";
 import type { LibrarySkillSummary, SessionCompactionResult } from "../../shared/ipc.ts";
+import type { StagedComposerImage } from "../composer/composer-images.ts";
 import { clearRestoreMarker, readRestoreMarker, relocatedCwd } from "../cloud-backup/snapshot.ts";
 
 export type ChatServiceOptions = LoomAgentOptions & {
@@ -21,7 +22,7 @@ export type ChatServiceOptions = LoomAgentOptions & {
 	chatDefault?: ChatSelection | (() => Promise<ChatSelection | undefined>);
 	composer?: {
 		getSelection?: () => UiSelectionFields | null;
-		takeImages?: (id: string) => Promise<ComposerImageInput[]>;
+		takeImages?: (id: string) => Promise<StagedComposerImage[]>;
 		takeAssets?: (id: string) => Promise<ComposerReference[]>;
 	};
 	/** Home skills directory, normally ~/.loom/skills. Applies to every library opened by this service. */
@@ -32,6 +33,8 @@ export type PreparedChatTurn = {
 	/** Admit after the observer is attached, so fast replies cannot escape the live stream. */
 	submit(): Promise<Submission>;
 };
+type UserEntryData = { text?: string; clientMessageId?: string; standaloneImageNames?: (string | null)[] };
+
 type ChatTurnOptions = { requestId?: string; clientMessageId?: string; whenBusy?: "reject" | "followUp" };
 
 
@@ -285,6 +288,12 @@ export class ChatService {
 			await setConversationTitle(runtime.harness, conversation.id, titleFromUserText(raw), context, "first-message");
 		}
 		const content = images.length ? [{ type: "text" as const, text: prompt }, ...images.map((image) => ({ type: "image" as const, data: image.data, mimeType: image.mimeType }))] : prompt;
+		const standaloneImageNames = images.map((image) => image.standalone ? image.filename : null);
+		const data: UserEntryData = {
+			text: body,
+			clientMessageId: options.clientMessageId ?? "",
+			...(standaloneImageNames.some((name) => name !== null) ? { standaloneImageNames } : {}),
+		};
 		return {
 			existingRequest,
 			submit: async () => {
@@ -292,7 +301,7 @@ export class ChatService {
 				const admitted = await conversation.commit(async (tx) => {
 					const live = await tx.doc(LiveDoc, conversation.id);
 					if (live.run === undefined && (live.compactions?.length ?? 0) > 0) throw new ConversationBusy(conversation.id);
-					return conversation.admit(tx, { type: "input", content, whenBusy: options.whenBusy ?? "reject", requestId, entry: { kind: "loom.user", data: { text: body, clientMessageId: options.clientMessageId ?? "" } } });
+					return conversation.admit(tx, { type: "input", content, whenBusy: options.whenBusy ?? "reject", requestId, entry: { kind: "loom.user", data } });
 				}, context);
 				const submission = await runtime.harness.submission(admitted, context);
 				if (!submission) throw new Error("Admitted submission was not found.");
@@ -409,7 +418,11 @@ export class ChatService {
 			...message, id: String(entry.id),
 			...(message.role === "assistant" ? { content: message.content.map((part) => part.type === "toolCall" ? { ...part, id: toolEventId(entry.conversationId, part.id) } : part) } : {}),
 			...(message.role === "toolResult" ? { toolCallId: toolEventId(entry.conversationId, message.toolCallId) } : {}),
-			...(entry.kind === "loom.user" ? { displayContent: (entry.data as { text?: string })?.text, clientMessageId: (entry.data as { clientMessageId?: string })?.clientMessageId } : {}),
+			...(entry.kind === "loom.user" ? {
+				displayContent: (entry.data as UserEntryData | undefined)?.text,
+				clientMessageId: (entry.data as UserEntryData | undefined)?.clientMessageId,
+				standaloneImageNames: (entry.data as UserEntryData | undefined)?.standaloneImageNames,
+			} : {}),
 		})));
 		const agent = await conversation.agent(context);
 		const ref = agent.model;

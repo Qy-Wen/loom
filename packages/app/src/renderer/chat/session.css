@@ -890,6 +890,49 @@
 	outline-offset: 1px;
 }
 
+.session-draft-images,
+.session-message-images {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--lm-space-3);
+}
+
+.session-draft-images {
+	margin: 0;
+	padding: var(--lm-space-3) var(--lm-space-2) 0;
+	list-style: none;
+}
+
+.session-draft-images .session-asset-chip {
+	margin: 0;
+	min-width: 0;
+}
+
+.session-draft-images img {
+	width: 36px;
+	height: 36px;
+	object-fit: cover;
+	border-radius: var(--lm-radius-sm);
+	flex-shrink: 0;
+}
+
+.session-draft-images span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.session-message-images img {
+	max-width: min(100%, 320px);
+	max-height: 220px;
+	object-fit: contain;
+	border-radius: var(--lm-radius-sm);
+}
+
+.session-message-images + .session-user-text {
+	margin-top: var(--lm-space-3);
+}
+
 .assistant-asset-raw {
 	white-space: pre-wrap;
 }

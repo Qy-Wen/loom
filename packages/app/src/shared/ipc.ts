@@ -149,6 +149,8 @@ export interface AgentEndpoint {
 	token: string;
 }
 
+export type ComposerFileAttachments = { assets: UiSelectionDraft[]; images: ComposerImageInput[] };
+
 export interface UiSelectionDraft {
 	assetId: string;
 	path: string;
@@ -248,6 +250,7 @@ export const IPC = {
 	stageComposerAssets: "loom:stageComposerAssets",
 	pickComposerLibraryAssets: "loom:pickComposerLibraryAssets",
 	importComposerFiles: "loom:importComposerFiles",
+	attachComposerFiles: "loom:attachComposerFiles",
 	pickComposerExternalFiles: "loom:pickComposerExternalFiles",
 	followUp: "loom:followUp",
 	cancelFollowUp: "loom:cancelFollowUp",
@@ -416,13 +419,14 @@ export interface LoomApi {
 	/** Load full history initially, then only entries after the last committed ID. */
 	getSession: (id: string, afterEntryId?: string) => Promise<SessionRecord>;
 	/** Stage library chips and supported image bytes for the next prompt or follow-up. */
-	stageComposerAssets: (id: string, assets: Array<ComposerReference | UiSelectionDraft>) => Promise<void>;
+	stageComposerAssets: (id: string, assets: Array<ComposerReference | UiSelectionDraft>, images?: ComposerImageInput[]) => Promise<void>;
 	/** Open a file dialog inside the library and return indexed assets as composer chips. */
 	pickComposerLibraryAssets: () => Promise<UiSelectionDraft[]>;
 	/** Copy files into Inbox (or reuse if they are already in the library) and return composer chips. */
-	importComposerFiles: (filePaths: string[], images?: ComposerImageInput[]) => Promise<UiSelectionDraft[]>;
-	/** Open a file dialog anywhere, import into Inbox, and return composer chips. */
-	pickComposerExternalFiles: () => Promise<UiSelectionDraft[]>;
+	importComposerFiles: (filePaths: string[]) => Promise<UiSelectionDraft[]>;
+	/** Attach external images as message content and resolve other files as library references. */
+	attachComposerFiles: (filePaths: string[]) => Promise<ComposerFileAttachments>;
+	pickComposerExternalFiles: () => Promise<ComposerFileAttachments>;
 	pathForFile: (file: File) => string;
 	/** Queue text into the active run. Inserted when that run would otherwise finish. */
 	followUp: (id: string, text: string, clientMessageId?: string) => Promise<void>;
