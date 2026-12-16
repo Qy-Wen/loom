@@ -54,8 +54,11 @@ async function menu(app: ElectronApplication, target: Locator, label?: string, x
 
 const clipboardText = (app: ElectronApplication) => app.evaluate(({ clipboard }) => clipboard.readText());
 
-test("selected Markdown joins the current draft and is sent as a snapshot", async ({ loomPage: page, electronApp, unopenedLibraryRoot: root }) => {
+test("selected Markdown joins the current draft and is sent as a snapshot", async ({ loomPage: page, electronApp }) => {
 	test.skip(!electronApp, "isolated Electron required");
+	const libraryRoot = () => page.evaluate(async () => (await window.loom.getLibrarySnapshot()).rootPath);
+	await expect.poll(libraryRoot).toBeTruthy();
+	const root = (await libraryRoot())!;
 	const file = join(root, "a.md");
 	const source = [
 		"alpha snapshot", "second line", "", "beta snapshot", "", "ignored snapshot", "",
@@ -75,8 +78,8 @@ test("selected Markdown joins the current draft and is sent as a snapshot", asyn
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 	try {
-		await openFile(page, electronApp!, root);
 		await saveChatEndpoint(page, `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`);
+		await page.locator(".library-sidebar .asset-row").filter({ hasText: "a.md" }).click();
 		const chat = page.getByTestId("chat-composer-editor");
 		await chat.fill("Summarize these excerpts");
 		const editor = page.getByRole("textbox", { name: "Edit a.md" });
@@ -84,6 +87,7 @@ test("selected Markdown joins the current draft and is sent as a snapshot", asyn
 		const first = editor.getByText("alpha snapshot", { exact: true });
 		await first.click();
 		await expect(add).toHaveCount(0);
+		const selectedText = () => page.evaluate(() => window.getSelection()?.toString());
 		expect((await menu(electronApp!, first, undefined, 20)).some(({ label }) => label === "Add to chat")).toBe(false);
 		const start = (await first.boundingBox())!;
 		const end = (await editor.getByText("second line", { exact: true }).boundingBox())!;
@@ -108,6 +112,9 @@ test("selected Markdown joins the current draft and is sent as a snapshot", asyn
 		await menu(electronApp!, second, "Add to chat", 16);
 		await expect(chat.getByRole("button", { name: "a.md · Line 4", exact: true })).toBeVisible();
 		await expect(chat.locator("[data-text-selection]")).toHaveCount(2);
+		await chat.getByRole("button", { name: "a.md · Lines 1–2", exact: true }).click();
+		await expect.poll(selectedText).toBe("changed source\nsecond line");
+		await expect(page.getByRole("button", { name: "Edit mode", exact: true })).toBeVisible();
 
 		const table = editor.locator(".cm-live-table");
 		const one = table.getByText("one", { exact: true });
@@ -155,6 +162,8 @@ test("selected Markdown joins the current draft and is sent as a snapshot", asyn
 		await expect(message.getByRole("button", { name: "a.md · Line 4", exact: true })).toBeVisible();
 		await expect(message.getByRole("button", { name: "a.md · Lines 10–11", exact: true })).toBeVisible();
 		await expect(message.getByRole("button", { name: "a.md · Line 10", exact: true })).toBeVisible();
+		await message.getByRole("button", { name: "a.md · Line 4", exact: true }).click();
+		await expect.poll(selectedText).toBe("beta snapshot");
 	} finally {
 		server.closeAllConnections();
 		await new Promise<void>((resolve) => server.close(() => resolve()));

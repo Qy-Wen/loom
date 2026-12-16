@@ -32,7 +32,11 @@ export function useOpenAsset(): OpenAsset {
 export function useOpenReference(): (reference: LoomUserAttachment) => void {
 	const openAsset = useOpenAsset();
 	const openFolder = useContext(FolderOpenContext);
-	return (reference) => reference.type === "folder_ref" ? openFolder(reference.path) : openAsset(reference.assetId);
+	return (reference) => {
+		if (reference.type === "folder_ref") return openFolder(reference.path);
+		const lines = reference.type === "text_selection" ? { startLine: reference.startLine, endLine: reference.endLine } : undefined;
+		openAsset(reference.assetId, lines);
+	};
 }
 
 export function useLibraryFolders(): ReadonlySet<string> {
