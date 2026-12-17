@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
 	BACKGROUND_CONTEXT as context, clearPendingApprovals, configure,
 	createChatExtensions, createToolResultStorage, LibraryRuntime, LoomApprovalsDoc, LoomConversationDoc,
@@ -311,7 +312,7 @@ export class ChatService {
 	}
 
 	async followUp(id: string, text: string, clientMessageId?: string): Promise<void> {
-		await (await this.prepareTurn(id, text, { clientMessageId, whenBusy: "followUp" })).submit();
+		await (await this.prepareTurn(id, text, { clientMessageId, requestId: randomUUID(), whenBusy: "followUp" })).submit();
 	}
 
 	/** Withdraw a still-queued follow-up by its client ID. False once it has been placed into the run (or never existed). */
@@ -351,7 +352,7 @@ export class ChatService {
 	async isRunning(id: string): Promise<boolean> { return (await this.activeInputs(id)).submissions.length > 0; }
 	async stop(id: string, runId?: string): Promise<boolean> {
 		const { conversation, submissions } = await this.activeInputs(id);
-		if (!submissions.length || (runId !== undefined && !submissions.some((row) => row.requestId === runId))) return false;
+		if (!submissions.length || (runId !== undefined && !submissions.some((row) => row.status === "placed" && row.requestId === runId))) return false;
 		await conversation.abort(context);
 		return true;
 	}

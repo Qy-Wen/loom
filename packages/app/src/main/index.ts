@@ -1108,6 +1108,7 @@ function registerIpc(): void {
 	ipcMain.handle(IPC.stageComposerAssets, async (_event, id: string, assets: unknown, images?: unknown) => {
 		if (typeof id !== "string" || !id.trim()) throw new Error("Session is missing");
 		await stageComposerInput(id, assets, (assetId) => localCore.getAssetFilePath(assetId), images);
+		return true;
 	});
 	ipcMain.handle(IPC.pickComposerLibraryAssets, async (event): Promise<UiSelectionDraft[]> => {
 		const snapshot = await localCore.getLibrarySnapshot();

@@ -418,8 +418,8 @@ export interface LoomApi {
 	openSession: (id: string) => Promise<SessionRecord>;
 	/** Load full history initially, then only entries after the last committed ID. */
 	getSession: (id: string, afterEntryId?: string) => Promise<SessionRecord>;
-	/** Stage library chips and supported image bytes for the next prompt or follow-up. */
-	stageComposerAssets: (id: string, assets: Array<ComposerReference | UiSelectionDraft>, images?: ComposerImageInput[]) => Promise<void>;
+	/** Stage the next turn's attachments. Older main processes return undefined and ignore standalone images. */
+	stageComposerAssets: (id: string, assets: Array<ComposerReference | UiSelectionDraft>, images?: ComposerImageInput[]) => Promise<true | undefined>;
 	/** Open a file dialog inside the library and return indexed assets as composer chips. */
 	pickComposerLibraryAssets: () => Promise<UiSelectionDraft[]>;
 	/** Copy files into Inbox (or reuse if they are already in the library) and return composer chips. */

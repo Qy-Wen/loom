@@ -70,7 +70,9 @@ export class AgUiAdapter extends AbstractAgent {
 					if (cancelled) return;
 					const submission = await turn?.submit();
 					if (cancelled) { if (submission) await abort(); return; }
-					if (!submit) input = { ...input, runId: await connection.requestIdForInput((snapshot.docs["pi.live"] as LiveState | undefined)?.run?.inputs[0]) ?? input.runId };
+					const activeInput = (view: ConversationView) => (view.docs["pi.live"] as LiveState | undefined)?.run?.inputs[0];
+					let observedInput = submission?.id ?? activeInput(snapshot);
+					if (!submit) input = { ...input, runId: await connection.requestIdForInput(observedInput) ?? input.runId };
 					emit({ type: EventType.RUN_STARTED, threadId: input.threadId, runId: input.runId });
 					const present = async (transcript: ConversationTranscript, view: ConversationView, render: (view: TranscriptView) => Promise<void>) => {
 						let merged = transcript.merge(view);
@@ -117,6 +119,12 @@ export class AgUiAdapter extends AbstractAgent {
 					if (!submit) emit({ type: EventType.CUSTOM, name: "loom.connected", value: { running: (snapshot.docs["pi.live"] as LiveState | undefined)?.run !== undefined } });
 					stream.start(async (call) => {
 						if (call.kind === "failed") throw call.error;
+						const currentInput = activeInput(call.value);
+						if (currentInput !== observedInput) {
+							observedInput = currentInput;
+							const runId = await connection.requestIdForInput(currentInput);
+							emit({ type: EventType.CUSTOM, name: "loom.stop_target", value: { runId: runId ?? null } });
+						}
 						await present(transcript, call.value, events.onView);
 						activity.apply(call.value);
 					});

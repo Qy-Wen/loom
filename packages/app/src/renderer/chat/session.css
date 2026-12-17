@@ -917,6 +917,7 @@
 }
 
 .session-draft-images span {
+	line-height: 1.6;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
@@ -1221,6 +1222,23 @@
 .session-follow-up li > span {
 	flex: 1;
 	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.session-follow-up-images {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: var(--lm-space-2);
+	max-inline-size: 50%;
+}
+
+.session-follow-up-images > :is(img, .asset-thumbnail) {
+	width: 28px;
+	height: 28px;
+	flex: none;
+	object-fit: cover;
+	border-radius: var(--lm-radius-sm);
 }
 
 .session-follow-up-remove {

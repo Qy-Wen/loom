@@ -170,6 +170,10 @@ export function useComposerDraft({ initialText = "", initialAssets = emptyAssets
 	return { value, setValue, assets, images, setImages, removeImage, actions, dropHandlers, editorRef, error, setError, read };
 }
 
+export function ComposerImageThumbnail({ image, alt = image.filename }: { image: DraftComposerImage; alt?: string }) {
+	return <img alt={alt} src={"url" in image ? image.url : `data:${image.mimeType};base64,${image.data}`} />;
+}
+
 export function ComposerImagePreviews({ images, onRemove, disabled }: {
 	images: readonly DraftComposerImage[];
 	onRemove: (id: string) => void;
@@ -180,7 +184,7 @@ export function ComposerImagePreviews({ images, onRemove, disabled }: {
 	return <ul className="session-draft-images" role="list">
 		{images.map((image) => (
 			<li key={image.id} className="session-asset-chip">
-				<img alt="" src={"url" in image ? image.url : `data:${image.mimeType};base64,${image.data}`} />
+				<ComposerImageThumbnail image={image} alt="" />
 				<span title={image.filename}>{image.filename}</span>
 				<button type="button" className="session-asset-chip-remove" aria-label={t.chat.removeNamed(image.filename)}
 					data-tooltip={t.chat.removeNamed(image.filename)} disabled={disabled} onClick={() => onRemove(image.id)}>×</button>

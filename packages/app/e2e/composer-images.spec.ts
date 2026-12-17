@@ -4,6 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
+import type { ElectronApplication } from "playwright";
 import { expect, saveChatEndpoint, test } from "./loom.ts";
 
 type ContentPart = { type: string; text?: string; image_url?: { url: string } };
@@ -24,6 +25,19 @@ async function pasteImage(page: Page, data: string): Promise<void> {
 		editor.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
 	}, data);
 	await expect(page.getByRole("button", { name: "Remove clipboard.png", exact: true })).toBeVisible();
+}
+
+async function pickImage(page: Page, app: ElectronApplication, path: string, source: "library" | "external"): Promise<void> {
+	if (source === "library") await page.evaluate((path) => window.loom.importComposerFiles([path]), path);
+	await app.evaluate(({ dialog }, path) => {
+		const original = dialog.showOpenDialog;
+		dialog.showOpenDialog = (async () => {
+			dialog.showOpenDialog = original;
+			return { canceled: false, filePaths: [path] };
+		}) as typeof dialog.showOpenDialog;
+	}, path);
+	await page.getByRole("button", { name: "Add", exact: true }).click();
+	await page.getByRole("menuitem", { name: source === "library" ? "Library file" : "External file", exact: true }).click();
 }
 
 function lastUser(request: Request) {
@@ -53,8 +67,18 @@ for (const source of ["paste", "drop", "library", "external"] as const) {
 			const filename = source === "paste" ? "clipboard.png" : `composer-${source}.png`;
 			const composer = loomPage.getByTestId("chat-composer-editor");
 			const chips = composer.locator("[data-asset-id]");
-			if (source === "paste") await pasteImage(loomPage, data);
-			else {
+			if (source === "paste") {
+				await pasteImage(loomPage, data);
+				const label = loomPage.locator(".session-draft-images").getByText(filename, { exact: true });
+				const verticalClearance = await label.evaluate((element) => {
+					const range = document.createRange();
+					range.selectNodeContents(element);
+					const text = range.getBoundingClientRect();
+					const box = element.getBoundingClientRect();
+					return Math.min(text.top - box.top, box.bottom - text.bottom);
+				});
+				expect(verticalClearance).toBeGreaterThanOrEqual(0);
+			} else {
 				const path = join(source === "library" ? root : temp, filename);
 				await copyFile(fixture, path);
 				if (source === "drop") {
@@ -75,18 +99,7 @@ for (const source of ["paste", "drop", "library", "external"] as const) {
 						editor.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }));
 						input.remove();
 					});
-				} else {
-					if (source === "library") await loomPage.evaluate((path) => window.loom.importComposerFiles([path]), path);
-					await electronApp!.evaluate(({ dialog }, path) => {
-						const original = dialog.showOpenDialog;
-						dialog.showOpenDialog = (async () => {
-							dialog.showOpenDialog = original;
-							return { canceled: false, filePaths: [path] };
-						}) as typeof dialog.showOpenDialog;
-					}, path);
-					await loomPage.getByRole("button", { name: "Add", exact: true }).click();
-					await loomPage.getByRole("menuitem", { name: source === "library" ? "Library file" : "External file", exact: true }).click();
-				}
+				} else await pickImage(loomPage, electronApp!, path, source);
 			}
 			await expect(chips).toHaveCount(source === "library" ? 1 : 0);
 			if (source !== "library") {
@@ -182,11 +195,28 @@ test("a text-only model receives an omitted-image placeholder for a pasted pictu
 	} finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
 });
 
-test("a pasted image queues into an active run and reaches the next model request", async ({ loomPage }) => {
+test("a stale main process leaves the pasted image and text in the draft", async ({ loomPage, electronApp }) => {
+	test.skip(Boolean(process.env.LOOM_CDP_URL?.trim()), "isolated Electron required");
+	await electronApp!.evaluate(({ ipcMain }) => {
+		ipcMain.removeHandler("loom:stageComposerAssets");
+		ipcMain.handle("loom:stageComposerAssets", () => {});
+	});
+	const editor = loomPage.getByTestId("chat-composer-editor");
+	await editor.fill("Describe this image");
+	await pasteImage(loomPage, (await readFile(fixture)).toString("base64"));
+	await editor.press("Enter");
+	await expect(loomPage.getByText("Restart the app to attach a file.", { exact: true })).toBeVisible();
+	await expect(editor).toHaveText("Describe this image");
+	await expect(loomPage.getByRole("button", { name: "Remove clipboard.png", exact: true })).toBeVisible();
+	await expect(loomPage.getByTestId("chat-user-message")).toHaveCount(0);
+});
+
+test("queued images have thumbnails and a pasted image reaches the model and can be stopped", async ({ loomPage, electronApp }) => {
 	test.skip(Boolean(process.env.LOOM_CDP_URL?.trim()), "isolated user data and library required");
 	const data = (await readFile(fixture)).toString("base64");
 	const requests: Request[] = [];
 	const finish = Promise.withResolvers<void>();
+	let followUpClosed = false;
 	const server = createServer((request, response) => {
 		let body = ""; request.setEncoding("utf8"); request.on("data", (chunk: string) => { body += chunk; });
 		request.on("end", () => {
@@ -194,7 +224,10 @@ test("a pasted image queues into an active run and reaches the next model reques
 			if (requests.length === 1) {
 				reply(response, "COMPOSER_WORKING", false);
 				void finish.promise.then(() => reply(response, " done"));
-			} else reply(response, "COMPOSER_FOLLOWUP_IMAGE");
+			} else {
+				response.once("close", () => { followUpClosed = true; });
+				reply(response, "COMPOSER_FOLLOWUP_IMAGE", false);
+			}
 		});
 	});
 	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -202,16 +235,45 @@ test("a pasted image queues into an active run and reaches the next model reques
 		await saveChatEndpoint(loomPage, `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`, { input: ["text", "image"] });
 		await loomPage.getByRole("button", { name: "New session", exact: true }).click();
 		await expect(loomPage.getByRole("button", { name: "New session", exact: true })).toBeEnabled();
-		await loomPage.getByTestId("chat-composer-editor").fill("start working");
-		await loomPage.getByTestId("chat-composer-editor").press("Enter");
+		const editor = loomPage.getByTestId("chat-composer-editor");
+		await editor.fill("start working");
+		await editor.press("Enter");
 		await expect(loomPage.getByText("COMPOSER_WORKING", { exact: true })).toBeVisible();
 		await pasteImage(loomPage, data);
-		await loomPage.getByTestId("chat-composer-editor").press("Enter");
-		await expect(loomPage.locator(".session-follow-up")).toBeVisible();
+		await editor.press("Enter");
+		const queue = loomPage.getByRole("region", { name: "Queued", exact: true });
+		const pastedThumbnail = queue.getByRole("img", { name: "clipboard.png" });
+		await expect(pastedThumbnail).toBeVisible();
+		await expect.poll(() => pastedThumbnail.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+		await expect(pastedThumbnail).toHaveCSS("width", "28px");
+		await expect(loomPage.getByRole("button", { name: "Remove clipboard.png", exact: true })).toHaveCount(0);
+
+		const root = (await loomPage.evaluate(() => window.loom.getLibrarySnapshot())).rootPath!;
+		const libraryPath = join(root, "queued-library.png");
+		await copyFile(fixture, libraryPath);
+		await editor.fill("Remove this one");
+		await pickImage(loomPage, electronApp!, libraryPath, "library");
+		await expect(editor.locator("[data-asset-id]")).toHaveCount(1);
+		await editor.press("Enter");
+		const libraryItem = queue.getByRole("listitem").filter({ hasText: "Remove this one" });
+		const libraryThumbnail = libraryItem.getByRole("img", { name: "queued-library.png" });
+		await expect(libraryThumbnail).toBeVisible();
+		await expect.poll(() => libraryThumbnail.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+		await libraryItem.getByRole("button", { name: "Remove queued message" }).click();
+		await expect(libraryItem).toHaveCount(0);
+		await expect(pastedThumbnail).toBeVisible();
+		expect(requests).toHaveLength(1);
 		finish.resolve();
 		await expect(loomPage.getByText("COMPOSER_FOLLOWUP_IMAGE", { exact: true })).toBeVisible();
+		await expect(queue).toHaveCount(0);
 		expect(requests).toHaveLength(2);
 		expect(lastUser(requests[1]!).content).toEqual(expect.arrayContaining([{ type: "image_url", image_url: { url: `data:image/png;base64,${data}` } }]));
+		const preview = loomPage.getByTestId("chat-user-message").getByRole("img", { name: "clipboard.png" });
+		await expect(preview).toBeVisible();
+		await loomPage.getByRole("button", { name: "Stop", exact: true }).click();
+		await expect.poll(() => followUpClosed).toBe(true);
+		await expect(loomPage.getByRole("button", { name: "Stop", exact: true })).toHaveCount(0);
+		await expect(preview).toBeVisible();
 	} finally {
 		finish.resolve(); server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve()));
 	}

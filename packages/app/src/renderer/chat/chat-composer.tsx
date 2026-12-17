@@ -3,22 +3,24 @@ import type { Message } from "@ag-ui/core";
 import { ChatError, ComposerForm } from "@loom/ag-ui-react";
 import { contentWithPlacedAssets } from "@loom/agent/attachments";
 import { failureShownInHistory, formatChatError } from "../../shared/chat-error.ts";
+import type { AssetRefAttachment, ComposerReference, ComposerImageInput } from "@loom/agent";
 import type { SessionCompactionResult } from "../../shared/ipc.ts";
 import { assetRefBlocks, storedAssetRefs, stripInlineAssetRefs } from "@loom/agent/composer-asset";
+import { AssetThumbnail, type AssetPreview } from "../assets/asset-thumbnail.tsx";
 import { useLocale } from "../locale.tsx";
 import { AgentPermissionSelect } from "./agent-permission.tsx";
 import { ChatViewContext, ComposerActionsContext, useChatSession, type PendingEdit } from "./chat-context.ts";
 import { editableText, placedChips } from "./chat-content.ts";
 import { AddFilesButton, ComposerTextArea } from "./chat-composer-input.tsx";
-import { ComposerImageNotice, ComposerImagePreviews, useComposerDraft } from "./composer-draft.tsx";
-import { asDraftImage, composerAttachmentError, draftImageInputs } from "./composer-files.ts";
+import { ComposerImageNotice, ComposerImagePreviews, ComposerImageThumbnail, useComposerDraft } from "./composer-draft.tsx";
+import { asDraftImage, composerAttachmentError, draftImageInputs, type DraftComposerImage } from "./composer-files.ts";
 import { ContextIndicator } from "./chat-context-usage.tsx";
 import { SessionModelSelect } from "./chat-model-select.tsx";
 import { hasImageAsset } from "./image-support.ts";
 import { focusInlineEditor, readInlineEditor, rememberComposerAsset } from "./inline-asset-text.tsx";
 
 /** `ready` once the main process has admitted it, i.e. it can be withdrawn. */
-type QueuedFollowUp = { id: string; label: string; ready: boolean };
+type QueuedFollowUp = { id: string; label: string; ready: boolean; images: (DraftComposerImage | AssetPreview)[] };
 
 function reconcileQueued(items: QueuedFollowUp[], messages: readonly Message[]): QueuedFollowUp[] {
 	const admitted = new Set(messages.map((message) => message.metadata?.["loom.clientMessageId"]));
@@ -44,6 +46,10 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 	const hasDraft = editableText(value) || hasAttachments;
 	const bareSlash = value.trim() === "/" && !hasAttachments;
 	const compacting = useMemo(() => pendingCompactions.current.has(threadId), [compactionEpoch, threadId]);
+	async function stageAttachments(id: string, chips: ComposerReference[], images: ComposerImageInput[]) {
+		const staged = await window.loom.stageComposerAssets(id, chips, images);
+		if (images.length > 0 && staged !== true) throw new Error(t.chat.restartToAttach);
+	}
 	useEffect(() => {
 		setQueued([]);
 		setCompactionFeedback(null);
@@ -57,7 +63,7 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 			const text = pendingEdit.text;
 			const chips = assetRefBlocks(text);
 			try {
-				await window.loom.stageComposerAssets(threadId, chips, pendingEdit.images);
+				await stageAttachments(threadId, chips, pendingEdit.images);
 			} catch (cause) {
 				editSubmitted(pendingEdit);
 				if (activeThread.current !== pendingEdit.threadId) return;
@@ -155,7 +161,7 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 		void (async () => {
 			let queuedId: string | null = null;
 			try {
-				await window.loom.stageComposerAssets(threadId, placedChips(assetPayload), await draftImageInputs(imagePayload));
+				await stageAttachments(threadId, placedChips(assetPayload), await draftImageInputs(imagePayload));
 				if (activeThread.current !== threadId) return;
 				setAttachmentError(null);
 				const body = contentWithPlacedAssets(text, placedChips(assetPayload));
@@ -172,7 +178,10 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 				queuedId = crypto.randomUUID();
 				const visibleText = stripInlineAssetRefs(body).trim();
 				const label = visibleText || [...assetPayload.map((asset) => asset.path.split("/").pop() || asset.path), ...imagePayload.map((image) => image.filename)].join(", ");
-				const queued = { id: queuedId, label, ready: false };
+				const libraryImages = assetPayload
+					.filter((asset): asset is AssetRefAttachment => asset.type === "asset_ref" && asset.assetType === "image")
+					.map((asset): AssetPreview => ({ assetId: asset.assetId, filename: asset.path.split("/").pop() || asset.path, type: "image" }));
+				const queued: QueuedFollowUp = { id: queuedId, label, ready: false, images: [...imagePayload, ...libraryImages] };
 				setQueued((items) => [...items, queued]);
 				await window.loom.followUp(threadId, body, queuedId);
 				setQueued((items) => items.map((item) => item.id === queued.id ? { ...item, ready: true } : item));
@@ -212,6 +221,11 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 						{queued.map((item) => (
 							<li key={item.id}>
 								<span>{item.label}</span>
+								{item.images.length > 0 && <div className="session-follow-up-images">
+									{item.images.map((image) => "assetId" in image
+										? <AssetThumbnail key={image.assetId} asset={image} alt={image.filename} />
+											: <ComposerImageThumbnail key={image.id} image={image} />)}
+								</div>}
 								<button type="button" className="session-follow-up-remove" aria-label={t.chat.removeQueued} data-tooltip={t.chat.removeQueued} disabled={!item.ready} onClick={() => removeQueued(item.id)}>×</button>
 							</li>
 						))}

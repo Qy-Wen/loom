@@ -14,9 +14,10 @@ export type AssetPreview = {
  * Cached media preview with square and uncropped variants. Images without a cached preview, such as SVGs,
  * fall back to the original file. Other assets and failed previews show a type badge.
  */
-export function AssetThumbnail({ asset, variant = "square", onMediaLoad }: {
+export function AssetThumbnail({ asset, variant = "square", alt = "", onMediaLoad }: {
 	asset: AssetPreview;
 	variant?: "square" | "poster";
+	alt?: string;
 	onMediaLoad?: (width: number, height: number) => void;
 }): React.JSX.Element {
 	const [failedUrls, setFailedUrls] = useState<readonly string[]>([]);
@@ -27,7 +28,7 @@ export function AssetThumbnail({ asset, variant = "square", onMediaLoad }: {
 	if (url && (asset.type === "image" || asset.type === "video")) {
 		return (
 			<span className={`asset-thumbnail media-thumbnail${asset.type === "video" ? " video-thumbnail" : ""}`}>
-				<img key={url} src={url} alt="" loading="lazy" decoding="async"
+				<img key={url} src={url} alt={alt} loading="lazy" decoding="async"
 					onLoad={onMediaLoad && (({ currentTarget }) => onMediaLoad(currentTarget.naturalWidth, currentTarget.naturalHeight))}
 					onError={() => setFailedUrls((current) => [...current, url])} />
 			</span>

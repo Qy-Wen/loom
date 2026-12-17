@@ -33,9 +33,9 @@ class LoomAgent extends HttpAgent {
 		return super.runAgent(...args);
 	}
 
-	setRunId(runId: string) {
+	setRunId(runId: string | undefined) {
 		this.#runId = runId;
-		if (this.#stopRequested) return this.stop();
+		if (runId && this.#stopRequested) return this.stop();
 	}
 
 	disconnect() {
@@ -83,6 +83,11 @@ export function useChatStream(endpoint: AgentEndpoint, threadId: string, onHisto
 				return { messages: event.messages, stopPropagation: true };
 			},
 			onCustomEvent({ event, messages }) {
+				if (event.name === "loom.stop_target") {
+					const runId = event.value?.runId;
+					void agent.setRunId(typeof runId === "string" ? runId : undefined)?.catch(report);
+					return;
+				}
 				if (event.name === "loom.connected") {
 					if (event.value?.running === true) setReadyAgent(agent);
 					return;
