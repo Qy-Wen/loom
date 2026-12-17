@@ -4,6 +4,16 @@
 
 ## [Unreleased]
 
+## [v0.2.5]
+
+- Install a local editor extension and use it to open matching library files. Its toolbar icons appear in the editor. An HTML preview asks before using MIDI.
+- Each library remembers which file-tree folders are expanded.
+- Markdown reference-style links and images render, and the same library file previews the same way in either embed syntax.
+- A chat citation opens the source file at the referenced lines and keeps the current Markdown mode. A selection chip jumps to those lines.
+- Attach an image from outside the library directly to a chat message.
+- Jumping to a heading keeps it below the toolbar, and the page does not shift while images load.
+- Selected text stays highlighted as one continuous range.
+
 ## [v0.2.4]
 
 - Reopen a library you used recently.
