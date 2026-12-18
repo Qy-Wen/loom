@@ -445,9 +445,9 @@ test("a queued follow-up can be withdrawn by client ID until it is placed", asyn
 		faux.setResponses([async () => { await gate; return fauxAssistantMessage("first"); }, fauxAssistantMessage("never")]);
 		const first = await (await service.prepareTurn(session.id, "start")).submit();
 		await service.followUp(session.id, "withdrawn", "client-withdrawn");
-		assert.equal(await service.cancelFollowUp(session.id, "unknown"), false);
-		assert.equal(await service.cancelFollowUp(session.id, "client-withdrawn"), true);
-		assert.equal(await service.cancelFollowUp(session.id, "client-withdrawn"), false);
+		assert.equal(await service.cancelFollowUp(session.id, "unknown"), null);
+		assert.deepEqual(await service.cancelFollowUp(session.id, "client-withdrawn"), { text: "withdrawn", images: [] });
+		assert.equal(await service.cancelFollowUp(session.id, "client-withdrawn"), null);
 		release();
 		assert.equal((await service.waitForTurn(first)).status, "done");
 		await (await service.conversation(session.id)).waitForIdle(context);

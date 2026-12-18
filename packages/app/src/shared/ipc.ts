@@ -58,6 +58,9 @@ export type ChatSettingsView = {
 	refreshErrors: Record<string, string>;
 };
 
+export type QueuedChatMessage = { id: string; text: string; images: { filename: string; url: string }[] };
+export type RecalledChatDraft = { text: string; images: ComposerImageInput[] };
+
 /** Built-in provider catalog row for the settings UI. */
 export type ChatProviderCatalogEntry = {
 	id: string;
@@ -430,8 +433,8 @@ export interface LoomApi {
 	pathForFile: (file: File) => string;
 	/** Queue text into the active run. Inserted when that run would otherwise finish. */
 	followUp: (id: string, text: string, clientMessageId?: string) => Promise<void>;
-	/** Withdraw a queued follow-up that has not been placed into the run yet; resolves false if it was too late. */
-	cancelFollowUp: (id: string, clientMessageId: string) => Promise<boolean>;
+	/** Withdraw a follow-up and recover its draft. Returns null once it has been placed. */
+	cancelFollowUp: (id: string, clientMessageId: string) => Promise<RecalledChatDraft | null>;
 	/** Create a branch before this question with an optional model override, then archive the source. */
 	branchBefore: (id: string, entryId: string, model?: SessionRecord["model"]) => Promise<SessionRecord>;
 	/** Persist this conversation's model/thinking; applies from the next request. Rejects while busy. */

@@ -396,9 +396,12 @@ function registerAssetProtocol(): void {
 	protocol.handle(ASSET_SCHEME, async (request) => {
 		try {
 			const url = new URL(request.url);
-			if (url.hostname === "chat-image") {
+			if (url.hostname === "chat-image" || url.hostname === "chat-queue-image") {
 				const match = /^\/([1-9]\d*)\/([1-9]\d*)\/(\d+)$/.exec(url.pathname);
-				const image = match ? await requireChat().getChatImage(match[1]!, match[2]!, Number(match[3])) : undefined;
+				const chat = requireChat();
+				const image = match && await (url.hostname === "chat-image"
+					? chat.getChatImage(match[1]!, match[2]!, Number(match[3]))
+					: chat.getQueuedChatImage(match[1]!, match[2]!, Number(match[3])));
 				if (!image || !/^image\/[a-z0-9.+-]+$/i.test(image.mimeType)) return new Response("Image not found", { status: 404 });
 				return new Response(Buffer.from(image.data, "base64"), { headers: { "Content-Type": image.mimeType, "Cache-Control": "no-store", "Access-Control-Allow-Origin": "*" } });
 			}

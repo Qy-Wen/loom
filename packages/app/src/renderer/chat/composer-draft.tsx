@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent }
 import type { ComposerReference, LoomSessionModel, LoomUserAttachment } from "@loom/agent";
 import { referenceKey } from "@loom/agent/attachments";
 import { displayAssetRefs, parseComposerAssetInputs } from "@loom/agent/composer-asset";
-import { COMPOSER_IMAGE_MAX_COUNT } from "@loom/agent/composer-image";
+import { COMPOSER_IMAGE_MAX_COUNT, type ComposerImageInput } from "@loom/agent/composer-image";
 import type { ChatModelView } from "../../shared/chat-models.ts";
 import type { ComposerFileAttachments } from "../../shared/ipc.ts";
 import { endLibraryDrag, hasLibraryDrag, readComposerDrag } from "../assets/asset-drag.ts";
@@ -170,7 +170,7 @@ export function useComposerDraft({ initialText = "", initialAssets = emptyAssets
 	return { value, setValue, assets, images, setImages, removeImage, actions, dropHandlers, editorRef, error, setError, read };
 }
 
-export function ComposerImageThumbnail({ image, alt = image.filename }: { image: DraftComposerImage; alt?: string }) {
+export function ComposerImageThumbnail({ image, alt = image.filename }: { image: ComposerImageInput | StoredMessageImage; alt?: string }) {
 	return <img alt={alt} src={"url" in image ? image.url : `data:${image.mimeType};base64,${image.data}`} />;
 }
 

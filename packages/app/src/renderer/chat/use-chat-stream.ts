@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { HttpAgent, type RunAgentInput } from "@ag-ui/client";
 import { useAgent } from "@loom/ag-ui-react";
 import { adoptMessageId } from "../../shared/ag-ui-messages.ts";
-import type { AgentEndpoint } from "../../shared/ipc.ts";
+import type { AgentEndpoint, QueuedChatMessage } from "../../shared/ipc.ts";
 
 class LoomAgent extends HttpAgent {
 	readonly #url: string;
@@ -19,7 +19,7 @@ class LoomAgent extends HttpAgent {
 
 	override run(input: RunAgentInput) {
 		// Durable owns model context. Only this turn's user input is sent to Loom.
-		const user = input.messages.findLast((message) => message.role === "user");
+		const user = input.forwardedProps?.loomResumeQueue ? undefined : input.messages.findLast((message) => message.role === "user");
 		return super.run({ ...input, messages: user ? [user] : [] });
 	}
 
@@ -66,6 +66,7 @@ export function useChatStream(endpoint: AgentEndpoint, threadId: string, onHisto
 	const stream = useAgent(agent);
 	const [readyAgent, setReadyAgent] = useState<LoomAgent | null>(null);
 	const [failure, setFailure] = useState<{ agent: LoomAgent; message: string } | null>(null);
+	const [queue, setQueue] = useState<{ agent: LoomAgent; items: QueuedChatMessage[] } | null>(null);
 	const onHistory = useRef(onHistoryChanged);
 	onHistory.current = onHistoryChanged;
 	const report = useCallback((cause: unknown) => {
@@ -83,6 +84,10 @@ export function useChatStream(endpoint: AgentEndpoint, threadId: string, onHisto
 				return { messages: event.messages, stopPropagation: true };
 			},
 			onCustomEvent({ event, messages }) {
+				if (event.name === "loom.queue" && Array.isArray(event.value)) {
+					setQueue({ agent, items: event.value as QueuedChatMessage[] });
+					return;
+				}
 				if (event.name === "loom.stop_target") {
 					const runId = event.value?.runId;
 					void agent.setRunId(typeof runId === "string" ? runId : undefined)?.catch(report);
@@ -123,6 +128,11 @@ export function useChatStream(endpoint: AgentEndpoint, threadId: string, onHisto
 		stream.send(content, parameters).catch(report)
 	), [stream.send, report]);
 	const stop = useCallback(() => { void agent.stop().catch(report); }, [agent, report]);
+	const resumeQueue = useCallback(() => stream.run({ forwardedProps: { loomResumeQueue: true } }).catch(report), [stream.run, report]);
+	const dismissQueued = useCallback((id: string) => {
+		setQueue((current) => current?.agent === agent ? { agent, items: current.items.filter((item) => item.id !== id) } : current);
+	}, [agent]);
 	const connecting = readyAgent !== agent;
-	return { messages: stream.messages, connecting, isRunning: stream.isRunning && !connecting, send, stop, error: stream.error ?? (failure?.agent === agent ? failure.message : null) };
+	return { messages: stream.messages, connecting, isRunning: stream.isRunning && !connecting, send, stop, resumeQueue, dismissQueued,
+		queued: queue?.agent === agent ? queue.items : [], error: stream.error ?? (failure?.agent === agent ? failure.message : null) };
 }

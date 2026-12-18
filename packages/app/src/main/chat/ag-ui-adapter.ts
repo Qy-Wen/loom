@@ -60,8 +60,11 @@ export class AgUiAdapter extends AbstractAgent {
 					if (cancelled) return;
 					const connection = await this.service.connect(input.threadId);
 					abort = connection.abort;
-					const optimisticUser = input.messages.findLast((message) => message.role === "user");
-					const turn = submit ? await connection.prepareTurn(transcriptText(optimisticUser?.content), { requestId: input.runId, clientMessageId: optimisticUser?.id }) : undefined;
+					const resumeQueue = input.forwardedProps?.loomResumeQueue === true;
+					const optimisticUser = resumeQueue ? undefined : input.messages.findLast((message) => message.role === "user");
+					const turn = submit ? await connection.prepareTurn(transcriptText(optimisticUser?.content), {
+						requestId: input.runId, clientMessageId: optimisticUser?.id, ...(resumeQueue ? { resumeQueue: true } : {}),
+					}) : undefined;
 					if (cancelled) return;
 					const attached = await connection.watch();
 					stream = attached.watch;
@@ -80,7 +83,7 @@ export class AgUiAdapter extends AbstractAgent {
 						for (let gap = merged.items.find((item) => item.kind === "gap"); gap?.kind === "gap" && !cancelled; gap = merged.items.find((item) => item.kind === "gap")) merged = await transcript.fillGap(gap, context);
 						if (!cancelled) await render(merged);
 					};
-					const events = createAgUiEvents(emit, { threadId: input.threadId, submit, replay: Boolean(turn?.existingRequest), optimisticUser,
+					const events = createAgUiEvents(emit, { threadId: input.threadId, submit: submit && !resumeQueue, replay: Boolean(turn?.existingRequest), optimisticUser,
 						toolStartedAt: (conversationId, callId) => this.service.toolStartedAt(conversationId, callId), watchChild: async (id) => {
 						if (watchedChildren.has(id) || cancelled) return;
 						watchedChildren.add(id);

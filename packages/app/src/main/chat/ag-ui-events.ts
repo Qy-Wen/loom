@@ -1,7 +1,8 @@
 import { EventType, type Message } from "@ag-ui/core";
-import { toolEventId, type ConversationId, type EntryRecord, type LiveState, type PendingToolApproval, type TranscriptView } from "@loom/agent";
+import { toolEventId, type ConversationId, type EntryRecord, type InboxState, type LiveState, type PendingToolApproval, type TranscriptView } from "@loom/agent";
 import { toolResultContent, toolResultMetadata, transcriptText } from "../../shared/ag-ui-messages.ts";
 import { chatContent } from "./chat-record.ts";
+import { isChatFollowUp, presentFollowUp } from "./chat-queue.ts";
 
 let next = 0;
 export const temporaryMessageId = () => `loom-live-${Date.now()}-${next++}`;
@@ -22,6 +23,7 @@ export function createAgUiEvents(emit: (event: object) => void, options: {
 	let sentText = "";
 	let sentThinking = "";
 	let submittedEntry: string | undefined;
+	let followUpIds: string | undefined;
 	const knownTools = new Set<string>();
 	const endedTools = new Set<string>();
 	const pendingGates = new Set<string>();
@@ -80,6 +82,14 @@ export function createAgUiEvents(emit: (event: object) => void, options: {
 		if (initial && !child) {
 			emit({ type: EventType.MESSAGES_SNAPSHOT, messages: submit && !replay && !submittedEntry && optimisticUser ? [optimisticUser] : [] });
 			lastEntries.set(id, entries.at(-1)?.id ?? 0);
+		}
+		if (!child) {
+			const followUps = (view.docs["pi.inbox"] as InboxState | undefined)?.items.filter(isChatFollowUp) ?? [];
+			const ids = followUps.map((item) => item.id).join(",");
+			if (ids !== followUpIds) {
+				followUpIds = ids;
+				emit({ type: EventType.CUSTOM, name: "loom.queue", value: followUps.map((item) => presentFollowUp(threadId, item)) });
+			}
 		}
 		const fresh = entries.filter((entry) => entry.id > (lastEntries.get(id) ?? 0));
 		for (const entry of fresh) {

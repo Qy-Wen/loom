@@ -152,7 +152,8 @@ export function SessionChat({
 			<ChatViewContext.Provider value={viewValue}>
 				<div className="session-chat-shell">
 					<SessionTranscript key={threadId} messages={visible} isRunning={stream.isRunning || pendingMessage !== null} libraryRoot={libraryRoot} findRequest={findRequest} onCloseFind={onCloseFind} />
-					<FollowUpInput onSubmitMessage={stream.send} isRunning={stream.isRunning} onStop={stream.stop} />
+					<FollowUpInput onSubmitMessage={stream.send} isRunning={stream.isRunning} onStop={stream.stop}
+						queued={stream.queued} onResumeQueue={stream.resumeQueue} onDismissQueued={stream.dismissQueued} />
 				</div>
 			</ChatViewContext.Provider>
 		</ChatSessionContext.Provider>

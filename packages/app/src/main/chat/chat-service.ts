@@ -4,7 +4,7 @@ import {
 	createChatExtensions, createToolResultStorage, LibraryRuntime, LoomApprovalsDoc, LoomConversationDoc,
 	isSkillName, loadLibrarySkills, NodeExecutionEnv,
 	listLoomConversations, setConversationArchived, setConversationTitle, ToolGate, toolEventId, CompactionEntry, contextUsage, AgentDoc, LiveDoc, InboxDoc,
-	ConversationBusy, DurableTrace, TraceStore, type LoomTraceMetric, type LoomTraceRecord, type LoomTraceConversation, type Submission, type SubmissionId, type SubmissionRecord, type Extension,
+	ConversationBusy, DurableTrace, TraceStore, type LoomTraceMetric, type LoomTraceRecord, type LoomTraceConversation, type Submission, type SubmissionDraft, type SubmissionId, type SubmissionRecord, type Extension,
 	type AgentChange, type CommitObservation, type Conversation, type ConversationId, type Cursor, type EntryId, type EntryRecord, type LiveState, type LoomSessionRecord, type LoomSessionSummary,
 } from "@loom/agent/durable";
 import { contentWithPlacedAssets, implicitSelectionAttachments, foldUserText, titleFromUserText, DEFAULT_SESSION_TITLE, type ComposerReference, type UiSelectionFields, type LoomAgentOptions, type LoomTool } from "@loom/agent";
@@ -12,9 +12,10 @@ import { composerLayoutText } from "@loom/agent/composer-asset";
 import type { Models } from "@earendil-works/pi-ai/models";
 import type { ChatSelection } from "@loom/agent/chat-models";
 import type { AgentPermissionLevel, CommandAllow, ToolGateDecision } from "@loom/agent/tool-permission";
-import type { LibrarySkillSummary, SessionCompactionResult } from "../../shared/ipc.ts";
+import type { LibrarySkillSummary, RecalledChatDraft, SessionCompactionResult } from "../../shared/ipc.ts";
 import type { StagedComposerImage } from "../composer/composer-images.ts";
 import { clearRestoreMarker, readRestoreMarker, relocatedCwd } from "../cloud-backup/snapshot.ts";
+import { followUpClientId, isChatFollowUp, recallFollowUp, type UserEntryData } from "./chat-queue.ts";
 
 export type ChatServiceOptions = LoomAgentOptions & {
 	/** The app owns the execution collection; this service never builds Providers. */
@@ -34,12 +35,10 @@ export type PreparedChatTurn = {
 	/** Admit after the observer is attached, so fast replies cannot escape the live stream. */
 	submit(): Promise<Submission>;
 };
-type UserEntryData = { text?: string; clientMessageId?: string; standaloneImageNames?: (string | null)[] };
-
-type ChatTurnOptions = { requestId?: string; clientMessageId?: string; whenBusy?: "reject" | "followUp" };
+type ChatTurnOptions = { requestId?: string; clientMessageId?: string; whenBusy?: "reject" | "followUp"; resumeQueue?: true };
 
 
-const idOf = <T extends ConversationId | EntryId>(id: string): T => {
+const idOf = <T extends ConversationId | EntryId | SubmissionId>(id: string): T => {
 	const parsed = Number(id);
 	if (!/^[1-9]\d*$/.test(id) || !Number.isSafeInteger(parsed)) throw new Error("Invalid conversation ID");
 	return parsed as T;
@@ -114,7 +113,7 @@ export class ChatService {
 		if (!defaults.model) return;
 		await conversation.commit(async (tx) => {
 			if ((await tx.doc(AgentDoc, conversation.id)).model || (await tx.doc(LiveDoc, conversation.id)).run
-				|| (await tx.doc(InboxDoc, conversation.id)).items.length) return;
+				|| (await tx.doc(InboxDoc, conversation.id)).items.some((item) => !isChatFollowUp(item))) return;
 			await configure(tx, conversation.id, defaults);
 		}, context);
 	}
@@ -271,6 +270,26 @@ export class ChatService {
 		const existingRequest = requestId === undefined ? undefined : await runtime.harness.commit((tx) => tx.submissionByRequest(conversation.id, requestId), context);
 		if (existingRequest) return { existingRequest, submit: async () => (await runtime.harness.submission(existingRequest.id, context))! };
 		await this.ensureModel(conversation);
+		const prepare = (draft: SubmissionDraft): PreparedChatTurn => ({
+			existingRequest,
+			submit: async () => {
+				if (this.runtime !== runtime) throw new Error("The open library changed.");
+				const admitted = await conversation.commit(async (tx) => {
+					const live = await tx.doc(LiveDoc, conversation.id);
+					if (!live.run) {
+						if (isSessionBusy(live)) throw new ConversationBusy(conversation.id);
+						const queued = (await tx.doc(InboxDoc, conversation.id)).items.some(isChatFollowUp);
+						if (queued && draft.type !== "continue") throw new Error("queue_paused");
+						if (!queued && draft.type === "continue") throw new Error("queue_empty");
+					}
+					return conversation.admit(tx, draft);
+				}, context);
+				const submission = await runtime.harness.submission(admitted, context);
+				if (!submission) throw new Error("Admitted submission was not found.");
+				return submission;
+			},
+		});
+		if (options.resumeQueue) return prepare({ type: "continue", requestId });
 		const record = await this.getSession(id);
 		if (this.runtime !== runtime) throw new Error("The open library changed.");
 		const live = await runtime.harness.snapshot(LiveDoc, conversation.id, context);
@@ -295,33 +314,22 @@ export class ChatService {
 			clientMessageId: options.clientMessageId ?? "",
 			...(standaloneImageNames.some((name) => name !== null) ? { standaloneImageNames } : {}),
 		};
-		return {
-			existingRequest,
-			submit: async () => {
-				// Compaction has no run, so the harness would admit this turn beside the summary.
-				const admitted = await conversation.commit(async (tx) => {
-					const live = await tx.doc(LiveDoc, conversation.id);
-					if (live.run === undefined && (live.compactions?.length ?? 0) > 0) throw new ConversationBusy(conversation.id);
-					return conversation.admit(tx, { type: "input", content, whenBusy: options.whenBusy ?? "reject", requestId, entry: { kind: "loom.user", data } });
-				}, context);
-				const submission = await runtime.harness.submission(admitted, context);
-				if (!submission) throw new Error("Admitted submission was not found.");
-				return submission;
-			},
-		};
+		return prepare({ type: "input", content, whenBusy: options.whenBusy ?? "reject", requestId,
+			...(options.whenBusy === "followUp" ? { onAbort: "keep" as const } : {}), entry: { kind: "loom.user", data } });
 	}
 
 	async followUp(id: string, text: string, clientMessageId?: string): Promise<void> {
 		await (await this.prepareTurn(id, text, { clientMessageId, requestId: randomUUID(), whenBusy: "followUp" })).submit();
 	}
 
-	/** Withdraw a still-queued follow-up by its client ID. False once it has been placed into the run (or never existed). */
-	async cancelFollowUp(id: string, clientMessageId: string): Promise<boolean> {
+	/** Return the draft only if the queued submission was successfully withdrawn. */
+	async cancelFollowUp(id: string, clientMessageId: string): Promise<RecalledChatDraft | null> {
 		const runtime = this.requireRuntime();
 		const conversation = await this.conversation(id);
 		const item = (await runtime.harness.snapshot(InboxDoc, conversation.id, context))?.items
-			.find((row) => row.mode === "followUp" && (row.entry?.data as { clientMessageId?: string } | undefined)?.clientMessageId === clientMessageId);
-		return item !== undefined && await runtime.harness.abortSubmission(item.id, context, conversation.id) === "aborted";
+			.filter(isChatFollowUp).find((row) => followUpClientId(row) === clientMessageId);
+		if (!item || await runtime.harness.abortSubmission(item.id, context, conversation.id) !== "aborted") return null;
+		return recallFollowUp(item);
 	}
 
 	async waitForTurn(submission: Submission) {
@@ -349,18 +357,27 @@ export class ChatService {
 			abort: () => conversation.abort(context),
 		};
 	}
-	async isRunning(id: string): Promise<boolean> { return (await this.activeInputs(id)).submissions.length > 0; }
-	async stop(id: string, runId?: string): Promise<boolean> {
-		const { conversation, submissions } = await this.activeInputs(id);
-		if (!submissions.length || (runId !== undefined && !submissions.some((row) => row.status === "placed" && row.requestId === runId))) return false;
-		await conversation.abort(context);
-		return true;
-	}
-	private async activeInputs(id: string) {
+	async isRunning(id: string): Promise<boolean> {
 		const runtime = this.requireRuntime();
 		const conversation = await this.conversation(id);
-		const submissions = (await runtime.harness.inspect(context)).submissions.filter((row) => row.conversationId === conversation.id && row.type === "input" && (row.status === "queued" || row.status === "placed"));
-		return { conversation, submissions };
+		return (await runtime.harness.snapshot(LiveDoc, conversation.id, context))?.run !== undefined;
+	}
+	async stop(id: string, runId?: string): Promise<boolean> {
+		const conversation = await this.conversation(id);
+		const matchingRun = await conversation.commit(async (tx) => {
+			const run = (await tx.doc(LiveDoc, conversation.id)).run;
+			if (!run) return false;
+			const inputs = await Promise.all(run.inputs.map((input) => tx.submission(input)));
+			if (runId !== undefined && !inputs.some((input) => input?.requestId === runId)) return false;
+			// Keep follow-ups that were queued by versions that used the default abort policy.
+			for (const item of (await tx.doc(InboxDoc, conversation.id)).items) {
+				if (isChatFollowUp(item) && item.onAbort !== "keep") item.onAbort = "keep";
+			}
+			return true;
+		}, context);
+		if (!matchingRun) return false;
+		await conversation.abort(context);
+		return true;
 	}
 	async listSessions(): Promise<LoomSessionSummary[]> {
 		const runtime = this.runtime;
@@ -410,6 +427,16 @@ export class ChatService {
 		const part = Array.isArray(content) ? content[contentIndex] : undefined;
 		return part?.type === "image" ? { data: part.data, mimeType: part.mimeType } : undefined;
 	}
+	async getQueuedChatImage(id: string, submissionId: string, contentIndex: number): Promise<{ data: string; mimeType: string } | undefined> {
+		if (!Number.isSafeInteger(contentIndex) || contentIndex < 0) return undefined;
+		const runtime = this.requireRuntime();
+		const conversation = await this.conversation(id);
+		const inbox = await runtime.harness.snapshot(InboxDoc, conversation.id, context);
+		const submission = idOf<SubmissionId>(submissionId);
+		const content = inbox?.items.filter(isChatFollowUp).find((item) => item.id === submission)?.content;
+		const part = Array.isArray(content) ? content[contentIndex] : undefined;
+		return part?.type === "image" ? { data: part.data, mimeType: part.mimeType } : undefined;
+	}
 	async getSession(id: string, afterEntryId?: string): Promise<LoomSessionRecord> {
 		const runtime = this.requireRuntime();
 		const conversation = await this.conversation(id);
@@ -441,7 +468,7 @@ export class ChatService {
 		await runtime.harness.commit(async (tx) => {
 			const live = await tx.doc(LiveDoc, conversation.id);
 			const inbox = await tx.doc(InboxDoc, conversation.id);
-			if (live.run || inbox.items.length) throw new Error("Conversation is busy");
+			if (live.run || inbox.items.some((item) => !isChatFollowUp(item))) throw new Error("Conversation is busy");
 			for (const status of ["pending", "running", "waiting", "completing"] as const) {
 				if ((await tx.scanTasks({ conversationId: conversation.id, status }, 1)).items.length) throw new Error("Conversation is busy");
 			}
@@ -471,9 +498,17 @@ export class ChatService {
 		}, context);
 	}
 	async unarchiveSession(id: string) { await setConversationArchived(this.requireRuntime().harness, idOf(id), false, context); }
-	async deleteSession(id: string) {
-		const conversation = await this.conversation(id);
+	private async abortAndDiscardFollowUps(runtime: LibraryRuntime, conversation: Conversation) {
 		await conversation.abort(context);
+		const inbox = await runtime.harness.snapshot(InboxDoc, conversation.id, context);
+		for (const item of inbox?.items ?? []) {
+			if (isChatFollowUp(item)) await runtime.harness.abortSubmission(item.id, context, conversation.id);
+		}
+	}
+	async deleteSession(id: string) {
+		const runtime = this.requireRuntime();
+		const conversation = await this.conversation(id);
+		await this.abortAndDiscardFollowUps(runtime, conversation);
 		await conversation.commit(async (tx) => { (await tx.doc(LoomConversationDoc, conversation.id)).hidden = true; }, context);
 	}
 	/** Open a new session holding the history up to and including this entry. The source keeps running untouched. */
@@ -484,8 +519,9 @@ export class ChatService {
 		return this.forkAt(conversation, idOf<EntryId>(entryId));
 	}
 	async forkBefore(id: string, entryId: string, model?: ChatSelection) {
+		const runtime = this.requireRuntime();
 		const conversation = await this.conversation(id);
-		await conversation.abort(context);
+		await this.abortAndDiscardFollowUps(runtime, conversation);
 		const history = (await conversation.entries({ maxEntryId: idOf<EntryId>(entryId) }, 2, undefined, context)).items;
 		if (String(history[0]?.id) !== entryId) throw new Error("Entry not found");
 		// Fork before the user entry, not at it; a reset provides an empty-context anchor for first-entry forks.
@@ -532,7 +568,7 @@ export class ChatService {
 					if (!agent.model || !ids.includes(agent.model.provider)) continue;
 					const live = await tx.doc(LiveDoc, record.id);
 					const inbox = await tx.doc(InboxDoc, record.id);
-					if (live.run || inbox.items.length) throw new Error("Chat provider is busy");
+					if (live.run || inbox.items.some((item) => !isChatFollowUp(item))) throw new Error("Chat provider is busy");
 					for (const status of ["pending", "running", "waiting", "completing"] as const) {
 						if ((await tx.scanTasks({ conversationId: record.id, status }, 1)).items.length) throw new Error("Chat provider is busy");
 					}

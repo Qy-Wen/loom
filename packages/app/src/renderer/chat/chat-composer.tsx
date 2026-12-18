@@ -1,11 +1,10 @@
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Message } from "@ag-ui/core";
 import { ChatError, ComposerForm } from "@loom/ag-ui-react";
 import { contentWithPlacedAssets } from "@loom/agent/attachments";
 import { failureShownInHistory, formatChatError } from "../../shared/chat-error.ts";
 import type { AssetRefAttachment, ComposerReference, ComposerImageInput } from "@loom/agent";
-import type { SessionCompactionResult } from "../../shared/ipc.ts";
-import { assetRefBlocks, storedAssetRefs, stripInlineAssetRefs } from "@loom/agent/composer-asset";
+import type { QueuedChatMessage, RecalledChatDraft, SessionCompactionResult } from "../../shared/ipc.ts";
+import { assetRefBlocks, displayAssetRefs, storedAssetRefs, stripInlineAssetRefs } from "@loom/agent/composer-asset";
 import { AssetThumbnail, type AssetPreview } from "../assets/asset-thumbnail.tsx";
 import { useLocale } from "../locale.tsx";
 import { AgentPermissionSelect } from "./agent-permission.tsx";
@@ -13,45 +12,40 @@ import { ChatViewContext, ComposerActionsContext, useChatSession, type PendingEd
 import { editableText, placedChips } from "./chat-content.ts";
 import { AddFilesButton, ComposerTextArea } from "./chat-composer-input.tsx";
 import { ComposerImageNotice, ComposerImagePreviews, ComposerImageThumbnail, useComposerDraft } from "./composer-draft.tsx";
-import { asDraftImage, composerAttachmentError, draftImageInputs, type DraftComposerImage } from "./composer-files.ts";
+import { asDraftImage, composerAttachmentError, draftImageInputs } from "./composer-files.ts";
 import { ContextIndicator } from "./chat-context-usage.tsx";
 import { SessionModelSelect } from "./chat-model-select.tsx";
 import { hasImageAsset } from "./image-support.ts";
 import { focusInlineEditor, readInlineEditor, rememberComposerAsset } from "./inline-asset-text.tsx";
 
-/** `ready` once the main process has admitted it, i.e. it can be withdrawn. */
-type QueuedFollowUp = { id: string; label: string; ready: boolean; images: (DraftComposerImage | AssetPreview)[] };
-
-function reconcileQueued(items: QueuedFollowUp[], messages: readonly Message[]): QueuedFollowUp[] {
-	const admitted = new Set(messages.map((message) => message.metadata?.["loom.clientMessageId"]));
-	const next = items.filter((item) => !admitted.has(item.id));
-	return next.length === items.length ? items : next;
-}
-
 /** Enter while a run is active queues a follow-up. Empty input keeps Stop; text or an asset restores Send. */
-export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
+export function FollowUpInput({ onSubmitMessage, isRunning, onStop, queued, onResumeQueue, onDismissQueued }: {
 	onSubmitMessage: (text: string) => Promise<unknown>;
 	isRunning: boolean;
 	onStop: () => void;
+	queued: readonly QueuedChatMessage[];
+	onResumeQueue: () => Promise<unknown>;
+	onDismissQueued: (id: string) => void;
 }) {
 	const { t } = useLocale();
 	const { threadId, branch, runError, pendingEdit, editSubmitted, draftRequest, draftApplied, stored, transcript, usage, model, onModelChanged } = useChatSession();
-	const { messages: visible, connecting, threadReady } = useContext(ChatViewContext);
+	const { connecting, threadReady } = useContext(ChatViewContext);
 	const { value, setValue: onChange, assets, images, setImages, removeImage, actions, dropHandlers, editorRef, error: attachmentError, setError: setAttachmentError, read } = useComposerDraft({ acceptsReferences: branch.editingId === null });
-	const [queued, setQueued] = useState<QueuedFollowUp[]>([]);
+	const [recalled, setRecalled] = useState<{ threadId: string; draft: RecalledChatDraft }[]>([]);
+	const [recalling, setRecalling] = useState(false);
 	const [compactionFeedback, setCompactionFeedback] = useState<{ result: SessionCompactionResult } | { error: string } | null>(null);
 	const pendingCompactions = useRef(new Set<string>());
 	const [compactionEpoch, setCompactionEpoch] = useState(0);
 	const hasAttachments = assets.length > 0 || images.length > 0;
 	const hasDraft = editableText(value) || hasAttachments;
 	const bareSlash = value.trim() === "/" && !hasAttachments;
+	const queuePaused = !isRunning && queued.length > 0;
 	const compacting = useMemo(() => pendingCompactions.current.has(threadId), [compactionEpoch, threadId]);
 	async function stageAttachments(id: string, chips: ComposerReference[], images: ComposerImageInput[]) {
 		const staged = await window.loom.stageComposerAssets(id, chips, images);
 		if (images.length > 0 && staged !== true) throw new Error(t.chat.restartToAttach);
 	}
 	useEffect(() => {
-		setQueued([]);
 		setCompactionFeedback(null);
 	}, [threadId]);
 	const submittedEdit = useRef<PendingEdit | null>(null);
@@ -94,15 +88,19 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 		});
 	}, [draftRequest]);
 
-	useEffect(() => {
-		if (queued.length === 0) return;
-		if (!isRunning) {
-			setQueued([]);
-			return;
-		}
-		const next = reconcileQueued(queued, visible);
-		if (next !== queued) setQueued(next);
-	}, [isRunning, visible, queued]);
+	useLayoutEffect(() => {
+		const entries = recalled.filter((entry) => entry.threadId === threadId);
+		if (!entries.length) return;
+		const editor = editorRef.current;
+		const text = editor ? readInlineEditor(editor) : value;
+		const restoredImages = entries.flatMap(({ draft }) => draft.images.map(asDraftImage));
+		onChange([text, ...entries.map(({ draft }) => draft.text)].filter(Boolean).join("\n\n"));
+		setImages((current) => [...current, ...restoredImages]);
+		setRecalled((current) => current.filter((entry) => !entries.includes(entry)));
+		requestAnimationFrame(() => {
+			if (activeThread.current === threadId && editor?.isConnected) focusInlineEditor(editor, editor.lastChild);
+		});
+	}, [threadId, recalled]);
 
 	useEffect(() => {
 		for (const message of transcript) {
@@ -111,20 +109,27 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 		}
 	}, [transcript]);
 
-	const removeQueued = (clientMessageId: string) => {
-		void window.loom.cancelFollowUp(threadId, clientMessageId).then((removed) => {
-			// Too late means it was already placed; transcript reconciliation drops the row.
-			if (removed && activeThread.current === threadId) setQueued((items) => items.filter((item) => item.id !== clientMessageId));
-		}).catch(() => {});
-	};
-
 	const submitting = useRef(false);
 	const activeThread = useRef(threadId);
 	activeThread.current = threadId;
 	const running = useRef(isRunning);
 	running.current = isRunning;
+	async function recallQueued(id: string) {
+		if (recalling || submitting.current) return;
+		setRecalling(true);
+		try {
+			const draft = await window.loom.cancelFollowUp(threadId, id);
+			if (!draft) return;
+			onDismissQueued(id);
+			setRecalled((entries) => [...entries, { threadId, draft }]);
+		} catch {
+			if (activeThread.current === threadId) setAttachmentError(t.chat.recallQueuedFailed);
+		} finally {
+			setRecalling(false);
+		}
+	}
 	const deliver = (shortcut?: "/compact") => {
-		if (submitting.current || pendingCompactions.current.has(threadId)) return;
+		if (submitting.current || recalling || queuePaused || pendingCompactions.current.has(threadId)) return;
 		const { text: raw, assets: assetPayload, images: imagePayload } = read();
 		const text = editableText(raw) ? raw : "";
 		const hasPayloadAttachments = assetPayload.length > 0 || imagePayload.length > 0;
@@ -159,7 +164,6 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 		setCompactionFeedback(null);
 		submitting.current = true;
 		void (async () => {
-			let queuedId: string | null = null;
 			try {
 				await stageAttachments(threadId, placedChips(assetPayload), await draftImageInputs(imagePayload));
 				if (activeThread.current !== threadId) return;
@@ -175,21 +179,11 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 					void onSubmitMessage(body || "\u200b");
 					return;
 				}
-				queuedId = crypto.randomUUID();
-				const visibleText = stripInlineAssetRefs(body).trim();
-				const label = visibleText || [...assetPayload.map((asset) => asset.path.split("/").pop() || asset.path), ...imagePayload.map((image) => image.filename)].join(", ");
-				const libraryImages = assetPayload
-					.filter((asset): asset is AssetRefAttachment => asset.type === "asset_ref" && asset.assetType === "image")
-					.map((asset): AssetPreview => ({ assetId: asset.assetId, filename: asset.path.split("/").pop() || asset.path, type: "image" }));
-				const queued: QueuedFollowUp = { id: queuedId, label, ready: false, images: [...imagePayload, ...libraryImages] };
-				setQueued((items) => [...items, queued]);
-				await window.loom.followUp(threadId, body, queuedId);
-				setQueued((items) => items.map((item) => item.id === queued.id ? { ...item, ready: true } : item));
+				await window.loom.followUp(threadId, body, crypto.randomUUID());
 				if (activeThread.current === threadId) clearSent();
 			} catch (cause) {
 				if (activeThread.current !== threadId) return;
-				if (queuedId) setQueued((items) => items.filter((item) => item.id !== queuedId));
-				setAttachmentError(composerAttachmentError(cause, t.chat));
+				setAttachmentError(cause instanceof Error && cause.message.endsWith("queue_paused") ? t.chat.queuePaused : composerAttachmentError(cause, t.chat));
 				onChange(raw);
 			} finally {
 				submitting.current = false;
@@ -203,7 +197,9 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 			{runError !== null && !failureShownInHistory(stored, runError) && (
 				<ChatError
 					label={t.chat.requestFailed}
-					message={runError.trim() === "no_model" ? t.chat.modelRequired : formatChatError(runError)}
+					message={runError.trim() === "no_model" ? t.chat.modelRequired
+						: runError === "queue_paused" ? t.chat.queuePaused
+						: runError === "queue_empty" ? t.chat.queueEmpty : formatChatError(runError)}
 				/>
 			)}
 			{branch?.error && !branch.editingId && <div className="session-branch-note session-branch-error">{branch.error}</div>}
@@ -216,19 +212,26 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 			{(images.length > 0 || hasImageAsset(assets)) && <ComposerImageNotice model={model} />}
 			{queued.length > 0 && (
 				<section className="session-follow-up" aria-label={t.chat.queued}>
-					<div className="session-follow-up-label">{t.chat.queued}</div>
+					<div className="session-follow-up-header">
+						<div className="session-follow-up-label">{queuePaused ? t.chat.queuePaused : t.chat.queued}</div>
+						{queuePaused && <button type="button" className="session-follow-up-resume" disabled={!threadReady || recalling || compacting}
+							onClick={() => { void onResumeQueue(); }}>{t.chat.resumeQueue}</button>}
+					</div>
 					<ol>
-						{queued.map((item) => (
-							<li key={item.id}>
-								<span>{item.label}</span>
-								{item.images.length > 0 && <div className="session-follow-up-images">
-									{item.images.map((image) => "assetId" in image
-										? <AssetThumbnail key={image.assetId} asset={image} alt={image.filename} />
-											: <ComposerImageThumbnail key={image.id} image={image} />)}
+						{queued.map((item) => {
+							const refs = displayAssetRefs(item.text, []);
+							const libraryImages = refs.filter((asset): asset is AssetRefAttachment => asset.type === "asset_ref" && asset.assetType === "image")
+								.map((asset): AssetPreview => ({ assetId: asset.assetId, filename: asset.path.split("/").pop() || asset.path, type: "image" }));
+							const label = stripInlineAssetRefs(item.text).trim() || [...refs.map((ref) => ref.path.split("/").pop() || ref.path), ...item.images.map((image) => image.filename)].join(", ");
+							return <li key={item.id}>
+								<span>{label}</span>
+								{(item.images.length > 0 || libraryImages.length > 0) && <div className="session-follow-up-images">
+										{item.images.map((image) => <ComposerImageThumbnail key={image.url} image={image} />)}
+									{libraryImages.map((image) => <AssetThumbnail key={image.assetId} asset={image} alt={image.filename} />)}
 								</div>}
-								<button type="button" className="session-follow-up-remove" aria-label={t.chat.removeQueued} data-tooltip={t.chat.removeQueued} disabled={!item.ready} onClick={() => removeQueued(item.id)}>×</button>
-							</li>
-						))}
+								<button type="button" className="session-follow-up-remove" aria-label={t.chat.recallQueued} data-tooltip={t.chat.recallQueued} disabled={recalling} onClick={() => void recallQueued(item.id)}>×</button>
+							</li>;
+						})}
 					</ol>
 				</section>
 			)}
@@ -238,7 +241,7 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 					<ComposerTextArea
 						value={value}
 						onChange={onChange}
-						compactAvailable={!hasAttachments}
+						compactAvailable={!hasAttachments && !queuePaused}
 						compactDisabled={!threadReady || compacting}
 						onCompact={() => deliver("/compact")}
 					/>
@@ -250,7 +253,7 @@ export function FollowUpInput({ onSubmitMessage, isRunning, onStop }: {
 					<ContextIndicator context={usage} />
 				</div>}
 				onSubmit={() => deliver()}
-				submitDisabled={!hasDraft || !threadReady || bareSlash || compacting}
+				submitDisabled={!hasDraft || !threadReady || bareSlash || compacting || queuePaused || recalling}
 				onStop={isRunning && (!hasDraft || bareSlash) ? onStop : undefined}
 				labels={{ send: t.chat.send, stop: t.chat.stop }}
 			/>
