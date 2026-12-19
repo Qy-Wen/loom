@@ -165,13 +165,30 @@ export function adoptMessageId(messages: readonly Message[], fromId: string, ent
 	});
 }
 
-/** Durable rows are authoritative. Overlay only uncommitted/live rows, using IDs rather than text or list lengths. */
+/** Keep saved rows in order and use shared IDs to place live-only rows. */
 export function mergeChatMessages(stored: Message[], live: readonly Message[]): Message[] {
-	const committed = new Set(stored.map((message) => message.id));
-	for (const message of stored) {
+	if (live.length === 0) return stored;
+	const committed = new Map(stored.map((message, index) => [message.id, index]));
+	stored.forEach((message, index) => {
 		const clientId = message.metadata?.["loom.clientMessageId"];
-		if (typeof clientId === "string") committed.add(clientId);
+		if (typeof clientId === "string" && !committed.has(clientId)) committed.set(clientId, index);
+	});
+
+	// Place each live-only row before the next committed row in the stream, or at the end.
+	const before = new Map<number, Message[]>();
+	let next = stored.length;
+	for (let index = live.length - 1; index >= 0; index--) {
+		const message = live[index]!;
+		const position = committed.get(message.id);
+		if (position !== undefined) {
+			next = position;
+			continue;
+		}
+		const rows = before.get(next);
+		if (rows) rows.push(message);
+		else before.set(next, [message]);
 	}
+
 	const byId = new Map(live.map((message) => [message.id, message]));
 	const history = stored.map((message) => {
 		const current = byId.get(message.id);
@@ -181,5 +198,8 @@ export function mergeChatMessages(stored: Message[], live: readonly Message[]): 
 		const added = current.toolCalls?.filter((call) => !calls.has(call.id)) ?? [];
 		return added.length ? { ...message, toolCalls: [...(message.toolCalls ?? []), ...added] } : message;
 	});
-	return [...history, ...live.filter((message) => !committed.has(message.id))];
+	return history.flatMap((message, index) => {
+		const rows = before.get(index);
+		return rows ? [...rows.reverse(), message] : [message];
+	}).concat(before.get(stored.length)?.reverse() ?? []);
 }

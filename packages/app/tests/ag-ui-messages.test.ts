@@ -106,6 +106,28 @@ test("live specialist calls remain visible alongside their committed parent", ()
 	assert.deepEqual(merged[0]?.role === "assistant" ? merged[0].toolCalls : [], [...parent.toolCalls, child]);
 });
 
+test("live specialist tool results stay ahead of the reply after history refreshes", () => {
+	const stored = toAgUiMessages([
+		{ id: "previous", role: "assistant", content: "Earlier answer" },
+		{ id: "user", role: "user", content: "Create a report", clientMessageId: "optimistic" },
+		{ id: "parent", role: "assistant", content: [{ type: "toolCall", id: "delegate", name: "run_create_agent", arguments: {} }] },
+		{ id: "parent-result", role: "toolResult", toolCallId: "delegate", content: "Report created" },
+		{ id: "answer", role: "assistant", content: [{ type: "thinking", thinking: "Done" }, { type: "text", text: "Your report is ready" }] },
+	]);
+	const childResults = [
+		{ id: "child-read", role: "tool" as const, toolCallId: "read", content: "Source data" },
+		{ id: "child-write", role: "tool" as const, toolCallId: "write", content: "Report" },
+	];
+	const live = [
+		{ id: "optimistic", role: "user" as const, content: "Create a report" },
+		...stored.slice(2, 3),
+		...childResults,
+		...stored.slice(3, -1),
+		{ id: "answer", role: "assistant" as const, content: "Your report is" },
+	];
+	assert.deepEqual(mergeChatMessages(stored, live), [...stored.slice(0, 3), ...childResults, ...stored.slice(3)]);
+});
+
 test("toAgUiMessages collapses offline retry attempts into one request failure", () => {
 	const messages = toAgUiMessages([
 		{ id: "u1", role: "user", content: "你好" },
