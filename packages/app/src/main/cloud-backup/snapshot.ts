@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { copyFile, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
-import { dirname, join, win32 } from "node:path";
+import { dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -187,30 +187,6 @@ export async function stageSnapshotFile(file: Snapshot["files"][number], target:
 	const contents = { size, hash: hash.digest("hex") };
 	if (!await recordRead(file, stat, contents, signal)) throw new Error(`File changed during backup. Retry: ${file.path}`);
 	return { path: file.path, mtimeMs: file.mtimeMs, ...contents };
-}
-
-/** Conversation working directories are persisted as absolute paths. Map descendants across OSes. */
-export function relocatedCwd(cwd: string | undefined, sourceRoot: string, root: string, aliases: string[] = []): string {
-	if (!cwd) return root;
-	for (const source of [sourceRoot, ...aliases]) {
-		const mapped = mapCwd(cwd, source, root);
-		if (mapped) return mapped;
-	}
-	// A directory outside the original library belongs to the old computer.
-	return root;
-}
-function mapCwd(cwd: string, sourceRoot: string, root: string): string | undefined {
-	const old = sourceRoot.replace(/\\/g, "/").replace(/\/$/, "");
-	const value = cwd.replace(/\\/g, "/");
-	const windows = win32.isAbsolute(sourceRoot) && (/^[a-z]:/i.test(sourceRoot) || sourceRoot.startsWith("\\\\"));
-	const normalized = windows ? value.toLowerCase() : value;
-	const prefix = windows ? old.toLowerCase() : old;
-	if (normalized === prefix) return root;
-	if (normalized.startsWith(`${prefix}/`)) {
-		const suffix = value.slice(old.length + 1);
-		if (suffix.split("/").every((part) => part && part !== "." && part !== "..")) return join(root, ...suffix.split("/"));
-	}
-	return undefined;
 }
 
 export async function readRestoreMarker(root: string): Promise<{ sourceRoot: string; sourceAliases: string[] } | undefined> {

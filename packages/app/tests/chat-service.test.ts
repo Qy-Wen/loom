@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -10,7 +10,7 @@ import type { LoomTool } from "@loom/agent";
 import { ChatService } from "../src/main/chat/chat-service.ts";
 import { testChatRuntime } from "./fixtures/test-chat-runtime.ts";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import type { AssetRefAttachment, ComposerImageInput } from "@loom/agent";
 
 test("unset conversations pick current defaults on open or send without overwriting explicit selections", async () => {
@@ -33,6 +33,48 @@ test("unset conversations pick current defaults on open or send without overwrit
 		selection = undefined;
 		assert.equal((await service.openSession(session.id)).model?.modelId, faux.models[0].id);
 	} finally { await service.close(); await rm(path, { recursive: true, force: true }); }
+});
+
+test("an edited conversation and its specialist use the local library despite an inherited cwd", { timeout: 10_000 }, async () => {
+	const root = await mkdtemp(join(tmpdir(), "loom-chat-local-cwd-"));
+	const faux = fauxProvider();
+	const models = createModels(); models.setProvider(faux.provider);
+	const chat = new ChatService({ models, chatDefault: { provider: faux.models[0].provider, modelId: faux.models[0].id, thinkingLevel: "off" } });
+	try {
+		await writeFile(join(root, "local-note.txt"), "Text from this machine");
+		await chat.openLibrary(root);
+		const session = await chat.createSession();
+		const source = await chat.conversation(session.id);
+		const newSessionCwd = (await source.agent(context)).cwd;
+		const legacyCwd = "/Users/test/old-library";
+		await source.configure({ cwd: legacyCwd }, context);
+		const editedEntry = await source.commit(async (tx) => {
+			await tx.appendEntry(source.id, { kind: "test.user", model: [{ role: "user", content: "first", timestamp: 1 }] });
+			return tx.appendEntry(source.id, { kind: "test.user", model: [{ role: "user", content: "second", timestamp: 2 }] });
+		}, context);
+		await source.configure({ cwd: null }, context);
+		const edited = await chat.branchBefore(session.id, String(editedEntry.id));
+		const branch = await chat.conversation(edited.id);
+		assert.equal((await branch.agent(context)).cwd, legacyCwd);
+
+		const readLocalNote = () => fauxAssistantMessage(fauxToolCall("read", { path: "local-note.txt" }), { stopReason: "toolUse" });
+		faux.setResponses([
+			readLocalNote(),
+			fauxAssistantMessage(fauxToolCall("run_create_agent", { goal: "Read the local note" }), { stopReason: "toolUse" }),
+			readLocalNote(),
+			fauxAssistantMessage("Specialist done"),
+			fauxAssistantMessage("Done"),
+		]);
+		const turn = await (await chat.prepareTurn(edited.id, "Read the local note")).submit();
+		assert.equal((await chat.waitForTurn(turn)).status, "done");
+		const [child] = (await branch.commit((tx) => tx.scanConversations({ ownerConversationId: branch.id }, 1), context)).items;
+		assert.ok(child);
+		for (const id of [edited.id, String(child.id)]) {
+			const result = (await chat.getSession(id)).messages.find((message) => message.role === "toolResult" && message.toolName === "read");
+			assert.match(JSON.stringify(result?.content ?? ""), /Text from this machine/);
+		}
+		assert.equal(newSessionCwd, undefined);
+	} finally { await chat.close(); await rm(root, { recursive: true, force: true }); }
 });
 
 test("normal turns and follow-ups share image/ref preparation; replay never consumes a new draft", async () => {

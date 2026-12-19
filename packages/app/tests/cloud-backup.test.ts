@@ -6,12 +6,12 @@ import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
 import { LocalCore } from "@loom/core";
 import { createModels } from "@earendil-works/pi-ai/models";
-import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai/providers/faux";
 import { BACKGROUND_CONTEXT as context, LibraryRuntime } from "@loom/agent/durable";
 import { ChatService } from "../src/main/chat/chat-service.ts";
 import { CloudConfigStore } from "../src/main/cloud-backup/config.ts";
 import { CloudBackupController } from "../src/main/cloud-backup/controller.ts";
-import { captureSnapshot, readRestoreMarker, relocatedCwd, validateBackupPath } from "../src/main/cloud-backup/snapshot.ts";
+import { captureSnapshot, readRestoreMarker, validateBackupPath } from "../src/main/cloud-backup/snapshot.ts";
 import { MemoryStore } from "./fixtures/cloud-store.ts";
 import { deleteMirror, listCloudLibraries, restoreMirror, updateMirror, mirrorRoot, mirrorManifestKey, libraryCatalogKey, type MirrorManifest } from "../src/main/cloud-backup/mirror.ts";
 import type { CloudLibrary } from "../src/shared/cloud-backup.ts";
@@ -126,7 +126,7 @@ test("local status survives restart, separates libraries and destinations, and k
 	} finally { await controller.close(); await Promise.all([first, second, parent].map((path) => rm(path, { recursive: true, force: true }))); }
 });
 
-test("real SQLite, graph and durable chat round-trip preserves IDs, properties, relations and cwd", { timeout: 40_000 }, async () => {
+test("SQLite, graph and chat round-trip preserves history and runs tools in the restored library", { timeout: 40_000 }, async () => {
 	const root = await workspace(), parent = await mkdtemp(join(tmpdir(), "loom-cloud-restore-"));
 	const core = new LocalCore(), store = new MemoryStore();
 	const faux = fauxProvider(), models = createModels(); models.setProvider(faux.provider);
@@ -161,8 +161,16 @@ test("real SQLite, graph and durable chat round-trip preserves IDs, properties, 
 		assert.ok((await core.listGraphRelations()).some((row) => row.relationId === relation.relationId));
 		await chat.openLibrary(restored);
 		assert.ok(JSON.stringify(await chat.getSession(session.id)).includes("saved answer"));
-		assert.equal((await (await chat.conversation(session.id)).agent(context)).cwd, join(restored, "notes"));
 		assert.equal(await readRestoreMarker(restored), undefined);
+		faux.setResponses([
+			fauxAssistantMessage(fauxToolCall("read", { path: "notes/one.md" }), { stopReason: "toolUse" }),
+			fauxAssistantMessage("Read the restored note"),
+		]);
+		const turn = await (await chat.prepareTurn(session.id, "Read the restored note")).submit();
+		assert.equal((await chat.waitForTurn(turn)).status, "done");
+		const result = (await chat.getSession(session.id)).messages.find((message) => message.role === "toolResult" && message.toolName === "read");
+		assert.match(JSON.stringify(result?.content ?? ""), /hello backup/);
+		assert.equal((await (await chat.conversation(session.id)).agent(context)).cwd, join(root, "notes"));
 	} finally { await chat.close(); await core.close(); await rm(root, { recursive: true, force: true }); await rm(parent, { recursive: true, force: true }); }
 });
 
@@ -379,8 +387,6 @@ test("restore verifies file hashes, rejects untrusted paths and cleans failed/ca
 		const abort = new AbortController(); abort.abort();
 		await assert.rejects(restoreMirror(record.libraryId, parent, store, abort.signal, () => {}));
 		assert.deepEqual(await readdir(parent), []);
-		assert.equal(relocatedCwd("C:\\Users\\me\\Library\\Notes", "C:\\Users\\me\\Library", "/new/library"), join("/new/library", "Notes"));
-		assert.equal(relocatedCwd("/old/library-other", "/old/library", "/new"), "/new");
 	} finally { await rm(root, { recursive: true, force: true }); await rm(parent, { recursive: true, force: true }); }
 });
 

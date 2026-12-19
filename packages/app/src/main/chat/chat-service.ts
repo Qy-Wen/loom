@@ -14,7 +14,7 @@ import type { ChatSelection } from "@loom/agent/chat-models";
 import type { AgentPermissionLevel, CommandAllow, ToolGateDecision } from "@loom/agent/tool-permission";
 import type { LibrarySkillSummary, RecalledChatDraft, SessionCompactionResult } from "../../shared/ipc.ts";
 import type { StagedComposerImage } from "../composer/composer-images.ts";
-import { clearRestoreMarker, readRestoreMarker, relocatedCwd } from "../cloud-backup/snapshot.ts";
+import { clearRestoreMarker, readRestoreMarker } from "../cloud-backup/snapshot.ts";
 import { followUpClientId, isChatFollowUp, recallFollowUp, type UserEntryData } from "./chat-queue.ts";
 
 export type ChatServiceOptions = LoomAgentOptions & {
@@ -58,7 +58,7 @@ export class ChatService {
 	readonly gate = new ToolGate();
 	readonly #options: ChatServiceOptions;
 	#instructions = "";
-	readonly #agentDefaults: { -readonly [Key in keyof AgentChange]: AgentChange[Key] } = {};
+	readonly #agentDefaults: { -readonly [Key in keyof AgentChange]: AgentChange[Key] } = { cwd: null };
 	#observation: CommitObservation | undefined;
 	readonly #toolStarts = new Map<ConversationId, Map<string, number>>();
 	/** Only transitions in the live document should publish a fresh list. */
@@ -155,6 +155,8 @@ export class ChatService {
 			telemetry: this.#trace?.telemetry,
 			settings: { extensions: [assembly.extension, permission, ...sharedExtensions] },
 			agent: this.#agentDefaults,
+			// Desktop tools run in the library opened on this machine.
+			env: () => new NodeExecutionEnv({ cwd: root }),
 			conversationCreated: async (tx, record) => {
 				await assembly.conversationCreated(tx, record);
 				await tx.doc(LoomApprovalsDoc, record.id);
@@ -172,24 +174,12 @@ export class ChatService {
 			catch { this.#trace.stop(); this.#trace = undefined; }
 		}
 		await clearPendingApprovals(this.runtime.harness);
-		const restored = await readRestoreMarker(root);
-		if (restored) {
+		if (await readRestoreMarker(root)) {
 			// Still paused: withdraw every saved input and mark saved tasks before the scheduler starts.
 			const harness = this.runtime.harness;
 			const pending = await harness.inspect(context);
 			for (const submission of pending.submissions) await harness.abortSubmission(submission.id, context);
 			for (const task of pending.tasks) await harness.abortTask(task.record.id, context);
-			await harness.commit(async (tx) => {
-				let cursor: Cursor | undefined;
-				do {
-					const page = await tx.scanConversations({}, 256, cursor);
-					for (const row of page.items) {
-						const agent = await tx.doc(AgentDoc, row.id);
-						await configure(tx, row.id, { cwd: relocatedCwd(agent.cwd, restored.sourceRoot, root, restored.sourceAliases) });
-					}
-					cursor = page.next;
-				} while (cursor !== undefined);
-			}, context);
 			await clearRestoreMarker(root);
 		}
 		this.#usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
