@@ -2,6 +2,41 @@ import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test } from "./loom.ts";
 
+test("a floating outline stays draggable below the window chrome", async ({ loomPage: page, electronApp }) => {
+	test.skip(!electronApp, "isolated Electron required");
+	await page.emulateMedia({ reducedMotion: "reduce" });
+	const shell = page.locator(".shell");
+	await expect(shell).toBeVisible();
+	const root = (await page.evaluate(() => window.loom.getLibrarySnapshot())).rootPath!;
+	await writeFile(join(root, "Float.md"), "# Floating outline\n");
+	await page.evaluate(() => {
+		localStorage.setItem("loom.layout.panels", JSON.stringify({ version: 1, opened: ["outline"], slots: [
+			{ id: "outline", tabs: ["outline"], active: "outline", place: { mode: "float", x: 400, y: 0, width: 300, height: 260 }, weight: 1 },
+		] }));
+	});
+	await page.reload();
+	await page.locator(".library-sidebar .asset-row").filter({ hasText: "Float.md" }).click();
+	const title = page.locator('.work-panel.float[data-panel="outline"] .work-panel-title');
+	await expect(title).toBeVisible();
+	const chrome = (await page.locator(".window-bar.mac, .window-bar.overlay").first().boundingBox())!;
+	const titleTop = async () => (await title.boundingBox())!.y;
+	await expect.poll(titleTop).toBeGreaterThanOrEqual(chrome.y + chrome.height);
+	const bounds = (await shell.boundingBox())!;
+	const dragTitleTo = async (y: number) => {
+		await title.hover();
+		const titleBox = (await title.boundingBox())!;
+		await page.mouse.down();
+		try { await page.mouse.move(titleBox.x + titleBox.width / 2, y, { steps: 8 }); }
+		finally { await page.mouse.up(); }
+	};
+	await dragTitleTo(bounds.y + 160);
+	await expect.poll(titleTop).toBeGreaterThan(bounds.y + 100);
+	await dragTitleTo(bounds.y + 4);
+	await expect.poll(titleTop).toBeGreaterThanOrEqual(chrome.y + chrome.height);
+	await expect.poll(titleTop).toBeLessThan(bounds.y + 60);
+	await title.hover();
+});
+
 test("opening and switching to Markdown keeps the current sidebar panel selected", async ({ loomPage: page, electronApp }) => {
 	test.skip(!electronApp, "isolated Electron required");
 	const root = () => page.evaluate(async () => (await window.loom.getLibrarySnapshot()).rootPath);

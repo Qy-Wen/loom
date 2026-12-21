@@ -11,6 +11,13 @@ describe("panel geometry", () => {
 		);
 	});
 
+	it("fits a floating window below the shell's top chrome", () => {
+		assert.deepEqual(
+			clampFloat({ x: 20, y: -10, width: 300, height: 800 }, { width: 1000, height: 700 }, 40),
+			{ x: 20, y: 40, width: 300, height: 660 },
+		);
+	});
+
 	it("joins the lower band to both sidebars", () => {
 		const band = bottomBand({ width: 1200, height: 800 }, 240, 380, 360);
 		assert.equal(band.x, 245);

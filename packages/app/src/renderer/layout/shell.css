@@ -33,6 +33,9 @@
 
 .shell.library-collapsed { --library-open-progress: 0; }
 
+/* On macOS the window controls and workbench tabs occupy the top of the shell. */
+.shell:is([data-mac-windowed], [data-mac-fullscreen]) { --float-top-inset: var(--lm-size-3xl); }
+
 .shell > :is(.workbench, .panel-region) {
 	--lm-surface-raised: var(--lm-surface-workspace);
 }

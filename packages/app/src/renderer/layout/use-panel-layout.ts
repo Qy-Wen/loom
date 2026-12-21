@@ -102,11 +102,12 @@ export function usePanelLayout(shellRef: RefObject<HTMLDivElement | null>, regis
 		if (!shell) return;
 		const observer = new ResizeObserver(() => {
 			const bounds = shell.getBoundingClientRect();
+			const topInset = readCssPx(shell, "--float-top-inset", 0);
 			const current = stateRef.current;
 			let changed = false;
 			const next = current.slots.map((slot) => {
 				if (slot.place.mode !== "float") return slot;
-				const rect = clampFloat(slot.place, bounds);
+				const rect = clampFloat(slot.place, bounds, topInset);
 				if (rect.x === slot.place.x && rect.y === slot.place.y && rect.width === slot.place.width && rect.height === slot.place.height) return slot;
 				changed = true;
 				return { ...slot, place: { mode: "float", ...rect } as PanelPlace };
@@ -247,7 +248,8 @@ export function usePanelLayout(shellRef: RefObject<HTMLDivElement | null>, regis
 				document.body.classList.add("dragging-panel");
 				if (rect.height > box.height * 0.62) { rect.height = Math.max(MIN_PANEL_HEIGHT, Math.round(box.height * 0.55)); grabY = Math.min(grabY, rect.height - 24); }
 			}
-			rect = clampFloat({ ...rect, x: pointer.clientX - box.left - grabX, y: pointer.clientY - box.top - grabY }, box);
+			const topInset = readCssPx(shell, "--float-top-inset", 0);
+			rect = clampFloat({ ...rect, x: pointer.clientX - box.left - grabX, y: pointer.clientY - box.top - grabY }, box, topInset);
 			// Hit-test the layout before previewing it, so a shrinking target cannot
 			// change its own drop zones. Refresh after returning to a floating drag.
 			if (!previewsLayout(target)) geometry = measureDropGeometry(move, box);
@@ -308,7 +310,9 @@ export function usePanelLayout(shellRef: RefObject<HTMLDivElement | null>, regis
 		const x = event.clientX, y = event.clientY;
 		document.body.classList.add("resizing-panel");
 		startPointer((pointer) => {
-			const rect = clampFloat({ ...origin, width: origin.width + (edge === "bottom" ? 0 : pointer.clientX - x), height: origin.height + (edge === "right" ? 0 : pointer.clientY - y) }, shell.getBoundingClientRect());
+			const width = origin.width + (edge === "bottom" ? 0 : pointer.clientX - x);
+			const height = origin.height + (edge === "right" ? 0 : pointer.clientY - y);
+			const rect = clampFloat({ ...origin, width, height }, shell.getBoundingClientRect(), readCssPx(shell, "--float-top-inset", 0));
 			update({ ...stateRef.current, slots: stateRef.current.slots.map((row) => row.id === slotId ? { ...row, place: { mode: "float", ...rect } } : row) });
 		}, () => {}, "resizing-panel");
 	}

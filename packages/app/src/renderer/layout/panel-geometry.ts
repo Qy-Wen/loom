@@ -20,12 +20,14 @@ export const DOCK_EDGE = 36;
 export const LOWER_SNAP_X = 48;
 export const LOWER_SNAP_Y = 48;
 
-export function clampFloat(rect: FloatRect, shell: { width: number; height: number }): FloatRect {
+export function clampFloat(rect: FloatRect, shell: { width: number; height: number }, topInset = 0): FloatRect {
+	const top = topInset < shell.height ? Math.max(0, topInset) : 0;
+	const availableHeight = shell.height - top;
 	const width = Math.min(shell.width, Math.max(rect.width, Math.min(MIN_PANEL_WIDTH, shell.width)));
-	const height = Math.min(shell.height, Math.max(rect.height, Math.min(MIN_PANEL_HEIGHT, shell.height)));
+	const height = Math.min(availableHeight, Math.max(rect.height, Math.min(MIN_PANEL_HEIGHT, availableHeight)));
 	return {
 		x: Math.min(Math.max(rect.x, 0), Math.max(0, shell.width - width)),
-		y: Math.min(Math.max(rect.y, 0), Math.max(0, shell.height - height)),
+		y: Math.min(Math.max(rect.y, top), shell.height - height),
 		width,
 		height,
 	};
