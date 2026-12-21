@@ -257,3 +257,41 @@ test("sending an edited history message does not flash empty state, ghost tabs, 
 		await new Promise<void>((resolve) => server.close(() => resolve()));
 	}
 });
+
+test("editing a long history message keeps its editor in the chat viewport", async ({ loomPage }) => {
+	test.skip(Boolean(process.env.LOOM_CDP_URL?.trim()), "isolated user data and library required");
+	const answer = Array.from({ length: 60 }, (_, index) => `Reply paragraph ${index + 1}.`).join("\n\n");
+	const server = createServer((request, response) => {
+		request.resume();
+		request.on("end", () => {
+			const chunk = (delta: object, finish_reason: string | null) => `data: ${JSON.stringify({ id: "edit-scroll", object: "chat.completion.chunk", model: "demo", choices: [{ index: 0, delta, finish_reason }] })}\n\n`;
+			response.writeHead(200, { "content-type": "text/event-stream" });
+			response.end(chunk({ content: answer }, null) + chunk({}, "stop") + "data: [DONE]\n\n");
+		});
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	try {
+		await saveChatEndpoint(loomPage, `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`);
+		const question = Array.from({ length: 200 }, (_, index) => `Question line ${index + 1}`).join("\n");
+		const composer = loomPage.getByTestId("chat-composer-editor");
+		await composer.fill(question);
+		await composer.press("Enter");
+		const lastParagraph = loomPage.getByText("Reply paragraph 60.", { exact: true });
+		await expect(lastParagraph).toBeInViewport();
+		await expect(loomPage.getByRole("button", { name: "Stop", exact: true })).toBeHidden();
+
+		const bubble = loomPage.getByTestId("chat-user-message").first();
+		const edit = bubble.getByRole("button", { name: "Edit", exact: true });
+		await edit.scrollIntoViewIfNeeded();
+		await edit.hover();
+		await edit.click();
+
+		const editor = loomPage.getByRole("textbox", { name: "Edit question", exact: true });
+		await expect(editor).toBeFocused();
+		await expect(editor).toBeInViewport({ ratio: 0.75 });
+		await expect(lastParagraph).not.toBeInViewport();
+	} finally {
+		server.closeAllConnections();
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	}
+});

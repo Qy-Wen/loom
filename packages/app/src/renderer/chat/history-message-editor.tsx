@@ -1,5 +1,5 @@
 import { ComposerForm } from "@loom/ag-ui-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { LoomSessionModel, LoomUserAttachment } from "@loom/agent";
 import { contentWithPlacedAssets } from "@loom/agent/attachments";
 import type { ComposerImageInput } from "@loom/agent/composer-image";
@@ -24,11 +24,18 @@ export function HistoryMessageEditor({ text, assets, images, model, busy, error,
 	onSend: (text: string, images: ComposerImageInput[], model: LoomSessionModel | undefined) => Promise<void>;
 }): React.JSX.Element {
 	const { t } = useLocale();
+	const editorRow = useRef<HTMLDivElement>(null);
 	const [sending, setSending] = useState(false);
 	const disabled = busy || sending;
 	const draft = useComposerDraft({ initialText: text, initialAssets: assets, initialImages: images, acceptsReferences: true, disabled });
 	const [draftModel, setDraftModel] = useState(model);
 	const selectedModel = draftModel ?? model;
+
+	useLayoutEffect(() => {
+		// A long bubble can shrink enough that the browser clamps the transcript to its bottom.
+		editorRow.current?.scrollIntoView({ block: "nearest", inline: "nearest", container: "nearest" } as ScrollIntoViewOptions);
+	}, []);
+
 	const send = async () => {
 		const next = draft.read();
 		if (disabled || (!next.images.length && (!editableText(next.text) || next.text.trim() === "/"))) return;
@@ -45,7 +52,7 @@ export function HistoryMessageEditor({ text, assets, images, model, busy, error,
 	};
 	return (
 		<ComposerActionsContext.Provider value={draft.actions}>
-			<div className="session-inline-edit" data-testid="chat-user-message" {...draft.dropHandlers}>
+			<div ref={editorRow} className="session-inline-edit" data-testid="chat-user-message" {...draft.dropHandlers}>
 				<ComposerForm
 					mode="edit"
 					onSubmit={() => void send()}
