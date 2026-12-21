@@ -80,6 +80,14 @@ test("a reply's table actions sit under the table and match the message copy but
 		await copyTable.hover();
 		await expect.poll(() => background(copyTable)).toBe("rgb(232, 232, 232)");
 
+		await messageCopy.click();
+		await expect(messageCopy).toHaveAccessibleName("Copied");
+		await expect(messageCopy.locator('svg path[d="m5 12 4 4L19 6"]')).toBeVisible();
+		await expect(messageCopy).toHaveAttribute("data-tooltip", "Copied");
+		await expect(userCopy).toHaveAccessibleName("Copy");
+		await expect(messageCopy).toHaveAccessibleName("Copy");
+		await expect(messageCopy.locator("svg rect")).toBeVisible();
+
 		// The download menu is on top of the table and inside the chat.
 		await downloadTable.click();
 		const csv = loomPage.getByRole("button", { name: "CSV", exact: true });

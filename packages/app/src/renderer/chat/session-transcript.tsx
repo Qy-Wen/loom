@@ -54,7 +54,7 @@ export function SessionTranscript({ messages, isRunning, libraryRoot, findReques
 	}, [isRunning, messages]);
 	const labels = useMemo(() => ({
 		conversation: t.chat.conversation, working: t.chat.working, latest: t.chat.latest,
-		earlier: t.chat.earlier, later: t.chat.later, reasoning: t.chat.reasoning, copy: t.common.copy,
+		earlier: t.chat.earlier, later: t.chat.later, reasoning: t.chat.reasoning, copy: t.common.copy, copied: t.common.copied,
 	}), [t]);
 
 	return <ChatView

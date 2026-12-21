@@ -40,7 +40,7 @@ export interface ChatViewProps {
 	className?: string;
 	header?: ReactNode;
 	emptyState?: ReactNode;
-	labels?: { conversation?: string; working?: string; latest?: string; earlier?: string; later?: string; reasoning?: string; copy?: string };
+	labels?: { conversation?: string; working?: string; latest?: string; earlier?: string; later?: string; reasoning?: string; copy?: string; copied?: string };
 	slots?: ChatViewSlots;
 }
 
@@ -152,6 +152,7 @@ function ChatThreadView({ messages, isRunning, historyPageSize, reveal, classNam
 	}, [reveal, scroller, restoreReadingPosition]);
 
 	const copyLabel = labels?.copy ?? "Copy";
+	const copiedLabel = labels?.copied ?? "Copied";
 	const markdownOptions = slots?.markdown;
 	const renderReasoning = useCallback((content: string) => (
 		<MarkdownBody content={content.replaceAll("\u200b", "")} options={markdownOptions} />
@@ -167,7 +168,7 @@ function ChatThreadView({ messages, isRunning, historyPageSize, reveal, classNam
 				const text = contentToText(message.content).replaceAll("\u200b", "");
 				const parts = slots?.userMessage?.(message, text);
 				if (parts?.replacement !== undefined) return parts.replacement;
-				return <MessageRow role="user" text={text} copyLabel={copyLabel} actions={parts?.actions}>
+				return <MessageRow role="user" text={text} copyLabel={copyLabel} copiedLabel={copiedLabel} actions={parts?.actions}>
 					{parts?.content ?? <div className="agui-message-text">{text}</div>}
 				</MessageRow>;
 			}
@@ -177,7 +178,7 @@ function ChatThreadView({ messages, isRunning, historyPageSize, reveal, classNam
 				const parts = slots?.assistantMessage?.(message, text);
 				if (parts?.replacement !== undefined) return parts.replacement;
 				if (!text.trim()) return null;
-				return <MessageRow role="assistant" text={text} copyLabel={copyLabel} actions={parts?.actions}>
+				return <MessageRow role="assistant" text={text} copyLabel={copyLabel} copiedLabel={copiedLabel} actions={parts?.actions}>
 					{parts?.content ?? <MarkdownBody content={text} options={markdownOptions} />}
 				</MessageRow>;
 			}
