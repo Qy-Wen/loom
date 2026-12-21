@@ -257,3 +257,30 @@ test("Chat provider status uses green/red dots and shares the MCP error tooltip"
 	await expect.poll(() => electronApp!.evaluate(({ clipboard }) => clipboard.readText())).toBe("No credentials are configured. Add an API key or sign in.");
 	await settings.getByRole("button", { name: "Close settings" }).click();
 });
+
+test("a sign-in port conflict appears next to the provider's sign-in button", async ({ loomPage, electronApp }) => {
+	test.skip(!electronApp, "isolated settings required");
+	await loomPage.evaluate(() => window.loom.patchChatSettings({
+		upsert: [{ kind: "builtin", id: "openai", enabled: true }],
+	}));
+	await electronApp!.evaluate(({ ipcMain }) => {
+		ipcMain.removeHandler("loom:chatLogin");
+		ipcMain.handle("loom:chatLogin", () => { throw new Error("Port 1455 is in use, probably by an unfinished login"); });
+	});
+	await loomPage.getByRole("button", { name: "Settings", exact: true }).click();
+	const settings = loomPage.getByRole("dialog", { name: "Settings", exact: true });
+	await settings.getByRole("tab", { name: "Models", exact: true }).click();
+	const provider = settings.locator(".settings-chat-provider").filter({ has: loomPage.getByText("OpenAI", { exact: true }) });
+	const signIn = provider.getByRole("button", { name: "Sign in", exact: true });
+	await signIn.evaluate((button) => button.scrollIntoView({ block: "center" }));
+	const position = () => signIn.evaluate((button) => button.getBoundingClientRect().top);
+	const before = await position();
+
+	await signIn.click();
+
+	const alert = provider.getByRole("alert");
+	await expect(alert).toHaveText("Sign-in needs local port 1455, which another app is using. Close the app using it and try again.");
+	await expect(alert).toBeInViewport({ ratio: 1 });
+	await expect(signIn).toBeEnabled();
+	expect(Math.abs(await position() - before)).toBeLessThanOrEqual(1);
+});

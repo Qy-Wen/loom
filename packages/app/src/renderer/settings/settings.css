@@ -907,6 +907,12 @@
 	margin-top: var(--lm-space-4);
 }
 
+.settings-chat-provider-actions .settings-chat-login-error {
+	flex: 1 0 100%;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
 .settings-chat-add select,
 .settings-chat-add button,
 .settings-chat-provider-actions > button {

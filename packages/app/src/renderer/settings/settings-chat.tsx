@@ -1,5 +1,5 @@
 import { isImeComposing } from "../components/ime-composition.ts";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChatLoginPrompt, ChatProviderCatalogEntry, ChatSettingsView } from "../../shared/ipc.ts";
 import type { ChatCustomProviderConfig } from "@loom/agent/chat-models";
 import type { ChatModelView } from "../../shared/chat-models.ts";
@@ -10,6 +10,7 @@ import { changedFields } from "../../shared/settings-changes.ts";
 import type { ChatSettingsPatch, ChatProviderPatch } from "../../shared/chat-settings.ts";
 import { SettingsSecretInput } from "./settings-secret-input.tsx";
 import { useConfirmation } from "../components/confirm-dialog.tsx";
+import { toastMessage } from "../components/error-toast.tsx";
 
 type LoginPromptEvent = ChatLoginPrompt & { providerId: string; authType: "api_key" | "oauth" };
 
@@ -22,8 +23,7 @@ export function useSettingsChatData() {
 	const [catalog, setCatalog] = useState<ChatProviderCatalogEntry[] | null>(null);
 	const [error, setError] = useState<string | null>(null);
 
-	/** `keepError`: a refresh after a failed action must not wipe the error that action just reported. */
-	const reload = useCallback(async (keepError = false): Promise<void> => {
+	const reload = useCallback(async (): Promise<void> => {
 		try {
 			const [next, entries] = await Promise.all([
 				window.loom.getChatSettings(),
@@ -31,7 +31,7 @@ export function useSettingsChatData() {
 			]);
 			setView(next);
 			setCatalog(entries);
-			if (!keepError) setError(null);
+			setError(null);
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : String(cause));
 		}
@@ -60,10 +60,16 @@ export function SettingsChat({ view, catalog, error, setView, setError, reload }
 	const [loginInput, setLoginInput] = useState("");
 	const [loginBusy, setLoginBusy] = useState(false);
 	const [loginAnswerBusy, setLoginAnswerBusy] = useState(false);
+	const [loginError, setLoginError] = useState<{ providerId: string; message: string } | null>(null);
+	const loginErrorRef = useRef<HTMLDivElement>(null);
 	const [collapsedModels, setCollapsedModels] = useState<ReadonlySet<string>>(() => new Set());
 	const [customEditor, setCustomEditor] = useState<{ id: string; provider?: ChatCustomProviderConfig } | null>(null);
 	const loginWindow = useRef<Window | null>(null);
 	const loginAttempt = useRef<{ cancelled: boolean } | null>(null);
+
+	useLayoutEffect(() => {
+		loginErrorRef.current?.parentElement?.scrollIntoView({ block: "nearest", container: "nearest" } as ScrollIntoViewOptions);
+	}, [loginError]);
 
 	useEffect(() => {
 		const unsubscribe = window.loom.onChatLoginPrompt((prompt) => {
@@ -120,13 +126,14 @@ export function SettingsChat({ view, catalog, error, setView, setError, reload }
 		setLoginInput("");
 		setError(null);
 		setLogin(null);
-		let failed = false;
+		setLoginError(null);
 		try {
 			await window.loom.chatLogin(providerId, type);
 		} catch (cause) {
 			if (!attempt.cancelled) {
-				failed = true;
-				setError(cause instanceof Error ? cause.message : String(cause));
+				const detail = toastMessage(cause instanceof Error ? cause.message : String(cause));
+				const port = type === "oauth" ? /^Port (\d+) is in use\b/.exec(detail)?.[1] : undefined;
+				setLoginError({ providerId, message: port ? t.settings.chat.loginPortInUse(port) : t.settings.chat.loginFailed(detail) });
 			}
 		} finally {
 			setLoginBusy(false);
@@ -137,7 +144,7 @@ export function SettingsChat({ view, catalog, error, setView, setError, reload }
 			loginWindow.current = null;
 			loginAttempt.current = null;
 			// Cancel changes no settings: avoid a transient error row and needless reloading.
-			if (!attempt.cancelled) void reload(failed);
+			if (!attempt.cancelled) void reload();
 		}
 	}
 
@@ -306,6 +313,9 @@ export function SettingsChat({ view, catalog, error, setView, setError, reload }
 								<button type="button" disabled={busy || loginBusy || !!customEditor} onClick={() => void removeProvider(provider.id)}>
 									{t.settings.chat.removeProvider}
 								</button>
+								{loginError?.providerId === provider.id && (
+									<div className="session-error settings-chat-login-error" role="alert" ref={loginErrorRef}>{loginError.message}</div>
+								)}
 							</div>
 						</div>
 					);
