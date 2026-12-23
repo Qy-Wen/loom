@@ -41,13 +41,25 @@ test("sessions automatically select available models and prefer remembered choic
 
 	await picker.click();
 	await expect(loomPage.getByRole("menuitemradio", { name: "demo (e2e-chat)", exact: true })).toHaveCount(0);
-	await expect(loomPage.getByRole("menuitemradio", { name: "second-model (e2e-chat)", exact: true })).toBeVisible();
-	await loomPage.keyboard.press("Escape");
+	const search = loomPage.getByRole("searchbox", { name: "Search models" });
+	const second = loomPage.getByRole("menuitemradio", { name: "second-model (e2e-chat)", exact: true });
+	await expect(search).toBeFocused();
+	await search.fill("missing-model");
+	await expect(loomPage.getByRole("status").filter({ hasText: "No matching models." })).toBeVisible();
+	await expect(second).toHaveCount(0);
+	await search.fill(" E2E-CHAT ");
+	await expect(second).toBeVisible();
+	await search.press("Escape");
+	await expect(picker).toBeFocused();
 	await loomPage.getByRole("button", { name: "New session", exact: true }).click();
 	await expect(picker).toHaveText("second-model (e2e-chat)");
 	await expect.poll(() => loomPage.evaluate(async () => (await window.loom.getChatSettings()).config.default?.modelId)).toBe("demo");
 	await picker.click();
-	await loomPage.getByRole("menuitemradio", { name: "second-model (e2e-chat)", exact: true }).click();
+	await expect(search).toHaveValue("");
+	await search.fill("second");
+	await search.press("ArrowDown");
+	await expect(second).toBeFocused();
+	await loomPage.keyboard.press("Enter");
 	await expect(picker).toHaveText("second-model (e2e-chat)");
 	await loomPage.getByRole("button", { name: "New session", exact: true }).click();
 	await expect(picker).toHaveText("second-model (e2e-chat)");
@@ -145,7 +157,7 @@ test("model reasoning submenus support mouse, keyboard and persisted per-model c
 		provider.models.push({ ...plain, id: "limited", name: "Limited reasoning", reasoning: true,
 			thinkingLevelMap: { off: null, minimal: null, low: null } });
 		provider.models.push(...Array.from({ length: 12 }, (_, i) => ({ ...plain, id: `plain-${i}` })));
-		provider.models.push({ ...plain, id: "reasoning", name: "Reasoning model", reasoning: true,
+		provider.models.push({ ...plain, id: "reasoning-v1", name: "Reasoning model", reasoning: true,
 			thinkingLevelMap: { minimal: null, xhigh: "xhigh" } });
 		await window.loom.saveChatSettings(view.config);
 	});
@@ -156,11 +168,13 @@ test("model reasoning submenus support mouse, keyboard and persisted per-model c
 	const picker = loomPage.getByRole("button", { name: "Conversation model", exact: true });
 	const menu = loomPage.getByRole("menu", { name: "Conversation model", exact: true });
 	const thinking = loomPage.getByRole("menu", { name: "Thinking level", exact: true });
+	const search = loomPage.getByRole("searchbox", { name: "Search models" });
 	const reasoning = menu.getByRole("menuitemradio", { name: "Reasoning model (e2e-chat)", exact: true });
 	const limited = menu.getByRole("menuitemradio", { name: "Limited reasoning (e2e-chat)", exact: true });
 	await expect(loomPage.locator(".session-model-select > button")).toHaveCount(1);
 	await picker.click();
 	await reasoning.hover();
+	await expect(search).toBeInViewport();
 	await expect(thinking).toBeVisible();
 	await expect(thinking.getByRole("menuitemradio")).toHaveText(["Off", "Low", "Medium", "High", "Extra high"]);
 	expect((await selection())?.modelId).toBe("demo");
@@ -173,9 +187,13 @@ test("model reasoning submenus support mouse, keyboard and persisted per-model c
 	await loomPage.screenshot({ path: testInfo.outputPath("model-thinking-menu.png") });
 	await thinking.getByRole("menuitemradio", { name: "High", exact: true }).click();
 	await expect(menu).toHaveCount(0);
-	await expect.poll(selection).toMatchObject({ modelId: "reasoning", thinkingLevel: "high" });
+	await expect.poll(selection).toMatchObject({ modelId: "reasoning-v1", thinkingLevel: "high" });
 
 	await picker.click();
+	await expect(search).toBeFocused();
+	await search.fill("REASONING-V1");
+	await expect(menu.getByRole("menuitemradio")).toHaveCount(1);
+	await search.press("ArrowDown");
 	await expect(reasoning).toBeFocused();
 	await reasoning.press("ArrowRight");
 	await expect(thinking.getByRole("menuitemradio", { name: "High", exact: true })).toBeFocused();
@@ -187,7 +205,7 @@ test("model reasoning submenus support mouse, keyboard and persisted per-model c
 	await loomPage.keyboard.press("ArrowUp");
 	await expect(thinking.getByRole("menuitemradio", { name: "Medium", exact: true })).toBeFocused();
 	await loomPage.keyboard.press("Enter");
-	await expect.poll(selection).toMatchObject({ modelId: "reasoning", thinkingLevel: "medium" });
+	await expect.poll(selection).toMatchObject({ modelId: "reasoning-v1", thinkingLevel: "medium" });
 
 	await picker.click();
 	await limited.hover();

@@ -280,7 +280,8 @@
 	box-shadow: var(--lm-shadow-sm);
 }
 
-.session-archived-search {
+.session-archived-search,
+.session-model-search {
 	flex: 0 0 auto;
 	min-width: 0;
 	padding: var(--lm-space-2) var(--lm-space-3);
@@ -292,7 +293,8 @@
 	font-size: var(--lm-text-size-sm);
 }
 
-.session-archived-menu :is(input, button):focus-visible {
+.session-archived-menu :is(input, button):focus-visible,
+.session-model-search:focus-visible {
 	outline: 2px solid var(--lm-focus-ring);
 	outline-offset: -2px;
 }
@@ -1205,10 +1207,17 @@
 }
 
 .session-model-menu {
+	display: flex;
+	flex-direction: column;
+	gap: var(--lm-space-2);
 	box-sizing: border-box;
 	width: min(320px, calc(100vw - 16px));
 	min-width: 0;
 	max-height: min(280px, 40vh);
+}
+
+.session-model-list {
+	min-height: 0;
 	overflow-y: auto;
 	overscroll-behavior: contain;
 	scrollbar-width: thin;

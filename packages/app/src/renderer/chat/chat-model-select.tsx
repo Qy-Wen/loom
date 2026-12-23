@@ -2,9 +2,10 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent
 import { createPortal } from "react-dom";
 import type { LoomSessionModel } from "@loom/agent";
 import type { ChatThinkingLevel } from "@loom/agent/chat-models";
+import { isImeComposing } from "../components/ime-composition.ts";
 import { useLocale } from "../locale.tsx";
 import { MenuCheck, MenuChevron } from "./composer-menu-icons.tsx";
-import { composerMenuPosition } from "./composer-menu-position.ts";
+import { useComposerMenuPosition } from "./composer-menu-position.ts";
 
 type ModelChoice = {
 	provider: string;
@@ -16,11 +17,15 @@ type ThinkingMenu = { model: ModelChoice; anchor: HTMLButtonElement; focus: bool
 
 let cachedModels: ModelChoice[] | null = null;
 
-/** Move within one menu; the submenu owns its own keyboard navigation. */
+/** Arrow keys cycle through the options and the search field when present. */
 function navigateMenu(event: KeyboardEvent<HTMLDivElement>): void {
-	const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')];
+	if (isImeComposing(event.nativeEvent)) return;
+	const arrow = event.key === "ArrowDown" || event.key === "ArrowUp";
+	if (!arrow && event.target instanceof HTMLInputElement) return;
+	const options = '[role="menuitemradio"]';
+	const items = [...event.currentTarget.querySelectorAll<HTMLElement>(arrow ? `input[type="search"], ${options}` : options)];
 	if (!items.length) return;
-	const index = items.indexOf(document.activeElement as HTMLButtonElement);
+	const index = items.indexOf(document.activeElement as HTMLElement);
 	let next: number;
 	switch (event.key) {
 		case "ArrowDown": next = (index + 1) % items.length; break;
@@ -43,14 +48,17 @@ export function ChatModelSelect({ model, onChange, disabled }: {
 	const menuId = useId();
 	const [models, setModels] = useState<ModelChoice[] | null>(() => cachedModels);
 	const [open, setOpen] = useState(false);
+	const [query, setQuery] = useState("");
 	const [submenu, setSubmenu] = useState<ThinkingMenu | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const buttonRef = useRef<HTMLButtonElement>(null);
+	const panelRef = useRef<HTMLDivElement>(null);
 	const menuRef = useRef<HTMLDivElement>(null);
+	const searchRef = useRef<HTMLInputElement>(null);
 	const submenuRef = useRef<HTMLDivElement>(null);
-	const [menuStyle, setMenuStyle] = useState<React.CSSProperties>({});
 	const [submenuStyle, setSubmenuStyle] = useState<React.CSSProperties>({});
+	useComposerMenuPosition(open, buttonRef, panelRef);
 
 	useEffect(() => {
 		let cancelled = false;
@@ -73,6 +81,7 @@ export function ChatModelSelect({ model, onChange, disabled }: {
 
 	function close(restoreFocus = false): void {
 		setOpen(false);
+		setQuery("");
 		setSubmenu(null);
 		if (restoreFocus) buttonRef.current?.focus();
 	}
@@ -81,33 +90,21 @@ export function ChatModelSelect({ model, onChange, disabled }: {
 
 	useLayoutEffect(() => {
 		if (!open) return;
-		const place = () => {
-			const anchor = buttonRef.current;
-			const menu = menuRef.current;
-			if (!anchor || !menu) return;
-			setMenuStyle(composerMenuPosition(anchor, menu));
-		};
-		place();
-		const selected = menuRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')
-			?? menuRef.current?.querySelector<HTMLButtonElement>('button');
-		selected?.focus({ preventScroll: true });
-		selected?.scrollIntoView({ block: "nearest" });
-		window.addEventListener("resize", place);
-		window.addEventListener("scroll", place, true);
-		return () => {
-			window.removeEventListener("resize", place);
-			window.removeEventListener("scroll", place, true);
-		};
+		searchRef.current?.focus({ preventScroll: true });
+		menuRef.current?.querySelector('[aria-checked="true"]')?.scrollIntoView({ block: "nearest" });
 	}, [open]);
 
 	useLayoutEffect(() => {
 		if (!submenu || !open) return;
 		const place = () => {
 			const menu = submenuRef.current;
-			if (!menu) return;
+			const list = menuRef.current;
+			const panel = panelRef.current;
+			if (!menu || !list || !panel) return;
 			const row = submenu.anchor.getBoundingClientRect();
-			const parent = menuRef.current!.getBoundingClientRect();
-			if (row.bottom <= parent.top || row.top >= parent.bottom) { setSubmenu(null); return; }
+			const visible = list.getBoundingClientRect();
+			if (row.bottom <= visible.top || row.top >= visible.bottom) { setSubmenu(null); return; }
+			const parent = panel.getBoundingClientRect();
 			const right = parent.right + 4;
 			const left = right + menu.offsetWidth <= window.innerWidth - 8 ? right : parent.left - menu.offsetWidth - 4;
 			setSubmenuStyle({
@@ -133,10 +130,11 @@ export function ChatModelSelect({ model, onChange, disabled }: {
 		if (!open) return;
 		const onPointer = (event: PointerEvent) => {
 			const target = event.target as Node;
-			if (rootRef.current?.contains(target) || menuRef.current?.contains(target) || submenuRef.current?.contains(target)) return;
+			if (rootRef.current?.contains(target) || panelRef.current?.contains(target) || submenuRef.current?.contains(target)) return;
 			close();
 		};
 		const onKey = (event: globalThis.KeyboardEvent) => {
+			if (isImeComposing(event)) return;
 			if (event.key === "Escape") { event.preventDefault(); close(true); }
 			if (event.key === "Tab") close();
 		};
@@ -149,6 +147,9 @@ export function ChatModelSelect({ model, onChange, disabled }: {
 	}, [open]);
 
 	if (!models) return null;
+	const searchTerm = query.trim().toLowerCase();
+	const matches = searchTerm ? models.filter((row) =>
+		row.label.toLowerCase().includes(searchTerm) || row.modelId.toLowerCase().includes(searchTerm)) : models;
 	const isCurrent = (row: ModelChoice) => row.provider === model?.provider && row.modelId === model?.modelId;
 	const current = models.find(isCurrent);
 	const label = current?.label ?? (model ? `${model.provider} / ${model.modelId}` : t.chat.chooseModel);
@@ -183,36 +184,47 @@ export function ChatModelSelect({ model, onChange, disabled }: {
 				<MenuChevron />
 			</button>
 			{open && createPortal(<>
-				<div ref={menuRef} id={menuId} className="session-permission-menu session-model-menu" role="menu"
-					aria-label={t.chat.modelSelect} style={menuStyle} onKeyDown={navigateMenu}
-				>
-					{models.map((row) => {
-						const adjustable = row.thinkingLevels.length > 1;
-						const expanded = submenu?.model === row;
-						return <button key={`${row.provider}:${row.modelId}`} type="button" role="menuitemradio"
-							aria-label={row.label} aria-checked={isCurrent(row)} tabIndex={-1}
-							aria-haspopup={adjustable ? "menu" : undefined} aria-expanded={adjustable ? expanded : undefined}
-							aria-controls={expanded ? `${menuId}-thinking` : undefined}
-							onPointerEnter={(event) => openThinking(row, event.currentTarget)}
-							onFocus={() => setSubmenu(null)}
-							onClick={(event) => {
-								if (adjustable && (event.target as Element).closest(".session-model-effort")) openThinking(row, event.currentTarget, true);
-								else void choose(row);
-							}}
-							onKeyDown={(event) => {
-								if (event.key === "ArrowRight" && adjustable) {
-									event.preventDefault(); openThinking(row, event.currentTarget, true);
-								}
-							}}
-						>
-							<MenuCheck selected={isCurrent(row)} />
-							<span className="session-model-label">{row.label}</span>
-							{adjustable && <span className="session-model-effort" aria-hidden="true">
-								{isCurrent(row) && t.chat.thinkingLevels[thinkingFor(row)]}<MenuChevron right />
-							</span>}
-						</button>;
-					})}
-					{models.length === 0 && <span className="session-model-empty">{t.chat.noEnabledModels}</span>}
+				<div ref={panelRef} className="session-permission-menu session-model-menu" onKeyDown={navigateMenu}>
+					<input ref={searchRef} type="search" className="session-model-search"
+						aria-label={t.chat.searchModels} aria-controls={menuId} placeholder={t.chat.searchModels}
+						value={query} onFocus={() => setSubmenu(null)}
+						onChange={(event) => {
+							setQuery(event.target.value);
+							setSubmenu(null);
+							if (menuRef.current) menuRef.current.scrollTop = 0;
+						}}
+					/>
+					<div ref={menuRef} id={menuId} className="session-model-list" role="menu" aria-label={t.chat.modelSelect}>
+						{matches.map((row) => {
+							const adjustable = row.thinkingLevels.length > 1;
+							const expanded = submenu?.model === row;
+							return <button key={`${row.provider}:${row.modelId}`} type="button" role="menuitemradio"
+								aria-label={row.label} aria-checked={isCurrent(row)} tabIndex={-1}
+								aria-haspopup={adjustable ? "menu" : undefined} aria-expanded={adjustable ? expanded : undefined}
+								aria-controls={expanded ? `${menuId}-thinking` : undefined}
+								onPointerEnter={(event) => openThinking(row, event.currentTarget)}
+								onFocus={() => setSubmenu(null)}
+								onClick={(event) => {
+									if (adjustable && (event.target as Element).closest(".session-model-effort")) openThinking(row, event.currentTarget, true);
+									else void choose(row);
+								}}
+								onKeyDown={(event) => {
+									if (event.key === "ArrowRight" && adjustable) {
+										event.preventDefault(); openThinking(row, event.currentTarget, true);
+									}
+								}}
+							>
+								<MenuCheck selected={isCurrent(row)} />
+								<span className="session-model-label">{row.label}</span>
+								{adjustable && <span className="session-model-effort" aria-hidden="true">
+									{isCurrent(row) && t.chat.thinkingLevels[thinkingFor(row)]}<MenuChevron right />
+								</span>}
+							</button>;
+						})}
+					</div>
+					{matches.length === 0 && <span className="session-model-empty" role="status">
+						{models.length === 0 ? t.chat.noEnabledModels : t.chat.noMatchingModels}
+					</span>}
 				</div>
 				{submenu && <div ref={submenuRef} id={`${menuId}-thinking`} className="session-permission-menu session-thinking-menu"
 					role="menu" aria-label={t.chat.thinkingSelect} style={submenuStyle}
