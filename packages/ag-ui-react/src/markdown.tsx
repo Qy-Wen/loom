@@ -1,5 +1,9 @@
 import { isValidElement, memo, useMemo, type ComponentPropsWithoutRef, type ComponentType, type ReactNode } from "react";
-import { Streamdown } from "streamdown";
+import remarkMath from "remark-math";
+import { Streamdown, type StreamdownProps } from "streamdown";
+
+// Override Streamdown's remark-math options to accept $...$ in chat.
+const remarkPlugins: StreamdownProps["remarkPlugins"] = [[remarkMath, { singleDollarTextMath: true }]];
 
 export type MarkdownLinkProps = ComponentPropsWithoutRef<"a">;
 
@@ -26,5 +30,6 @@ export const Markdown = memo(function Markdown({ content, className, linkCompone
 	return <Streamdown
 		className={className ? `agui-markdown ${className}` : "agui-markdown"}
 		components={components}
+		remarkPlugins={remarkPlugins}
 	>{content}</Streamdown>;
 });

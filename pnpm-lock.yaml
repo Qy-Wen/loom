@@ -16,6 +16,10 @@ importers:
         version: 22.19.19
 
   packages/ag-ui-react:
+    dependencies:
+      remark-math:
+        specifier: 6.0.0
+        version: 6.0.0
     devDependencies:
       '@ag-ui/client':
         specifier: 1.0.1

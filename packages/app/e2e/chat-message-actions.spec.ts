@@ -9,6 +9,41 @@ const CODE_REPLY = `Here is code for \`pi.compaction\`:\n\n${CODE_FENCE}\n\nDone
 /** The text above the copy button leaves a small gap, not the typography's 20px bottom margin. */
 const MAX_GAP_ABOVE_COPY = 8;
 
+test("chat replies render inline and display math", async ({ loomPage, electronApp }) => {
+	test.skip(!electronApp, "isolated user data and library required");
+	const reply = [
+		"假设输入 $X$ 有 $n$ 个 token：",
+		String.raw`- 算相似度：$S=QK^\top/\sqrt{d_k}$`,
+		["$$", String.raw`M=\begin{bmatrix}0 & -\infty \\ 0 & 0\end{bmatrix}`, "$$"].join("\n"),
+		"Literal: `$HOME` and \\$5.",
+	].join("\n\n");
+	const server = createServer((request, response) => {
+		request.resume();
+		request.on("end", () => {
+			response.writeHead(200, { "content-type": "text/event-stream" });
+			const chunk = (delta: object, finish: string | null) => `data: ${JSON.stringify({ id: "t", object: "chat.completion.chunk", model: "demo", choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+			response.end(chunk({ content: reply }, null) + chunk({}, "stop") + "data: [DONE]\n\n");
+		});
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	try {
+		await saveChatEndpoint(loomPage, `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`);
+		await expect.poll(async () => (await loomPage.evaluate(() => window.loom.listSessions())).length).toBeGreaterThan(0);
+		await loomPage.getByRole("textbox").fill("Explain causal attention");
+		await loomPage.getByRole("textbox").press("Enter");
+
+		const message = loomPage.getByTestId("chat-assistant-message");
+		await expect(message.locator(".katex-display .katex-html")).toBeVisible({ timeout: 20_000 });
+		await expect(message.locator("p .katex-html")).toHaveCount(2);
+		await expect(message.locator("li .katex-html")).toBeVisible();
+		await expect(message.locator('[data-streamdown="inline-code"]')).toHaveText("$HOME");
+		await expect(message.getByText("Literal: $HOME and $5.")).toBeVisible();
+	} finally {
+		server.closeAllConnections();
+		await new Promise<void>((resolve) => server.close(() => resolve()));
+	}
+});
+
 test("a reply's table actions sit under the table and match the message copy button", async ({ loomPage }) => {
 	test.skip(Boolean(process.env.LOOM_CDP_URL?.trim()), "isolated user data and library required");
 	await loomPage.emulateMedia({ colorScheme: "light" });
