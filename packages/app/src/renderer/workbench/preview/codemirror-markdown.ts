@@ -11,6 +11,7 @@ import { liveCodeCopyTheme } from "./live-code-copy.ts";
 import { initialLiveLibrary, liveBlockKeys, liveBlocks, liveClicks, liveDrag, liveEmbeds, liveHandlers, liveImages, liveMarkdown, liveMarkdownTheme, liveTables, setFocused, updateLibrary, type LiveHandlers, type LiveLibrary } from "./live-markdown.ts";
 import { leaveCell, type TableHooks } from "./live-table.ts";
 import { findEditorHeading, markdownHeadingScroll, scrollToEditorHeading } from "./editor-heading.ts";
+import { mapEditorScrollForReload } from "./editor-location.ts";
 import { MarkdownFindPanel, type MarkdownFindLabels } from "./markdown-find.ts";
 import { markdownFindWidgets, searchSelection } from "./markdown-find-widgets.ts";
 import { markdownFormatPlans } from "./markdown-format.ts";
@@ -371,13 +372,20 @@ export function createMarkdownEditor(parent: HTMLElement, findContainer: HTMLEle
 		},
 		setText(next) {
 			const { state } = view;
-			if (state.doc.toString() === next) return;
+			const previous = state.doc.toString();
+			if (previous === next) return;
 			const doc = state.toText(next);
 			if (state.doc.eq(doc)) return;
 			const effects = restoreMarkdownFolds(state, doc, host.getDefaultFoldLevel());
+			const scroll = view.scrollDOM.scrollTop > 0 ? mapEditorScrollForReload(view, previous, doc.toString()) : undefined;
 			replacing = true;
 			try {
-				view.dispatch({ changes: { from: 0, to: state.doc.length, insert: doc }, annotations: replaceText.of(true), effects });
+				view.dispatch({
+					changes: { from: 0, to: state.doc.length, insert: doc },
+					annotations: replaceText.of(true),
+					effects: scroll ? [...effects, scroll] : effects,
+				});
+				if (scroll) measureViewport();
 			} finally {
 				replacing = false;
 			}

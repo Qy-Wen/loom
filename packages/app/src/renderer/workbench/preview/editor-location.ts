@@ -1,7 +1,8 @@
 import { foldedRanges, unfoldEffect } from "@codemirror/language";
-import type { StateEffect } from "@codemirror/state";
+import { MapMode, type ChangeSpec, type StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { SourceLineRange } from "@loom/core";
+import { diffLines } from "diff";
 
 export interface EditorLocation {
 	selection: { anchor: number; head: number };
@@ -21,6 +22,27 @@ export function restoreEditorLocation(view: EditorView, { selection, scroll }: E
 		selection: { anchor: Math.min(selection.anchor, length), head: Math.min(selection.head, length) },
 		effects: scroll,
 	});
+}
+
+export function mapEditorScrollForReload(view: EditorView, previous: string, next: string): EditorLocation["scroll"] {
+	const { scroll } = captureEditorLocation(view);
+	const parts = diffLines(previous, next, { timeout: 40 });
+	if (!parts) return scroll;
+	const edits: ChangeSpec[] = [];
+	let offset = 0;
+	for (const part of parts) {
+		if (part.added) {
+			edits.push({ from: offset, insert: part.value });
+			continue;
+		}
+		const end = offset + part.value.length;
+		if (part.removed) edits.push({ from: offset, to: end });
+		offset = end;
+	}
+	const changes = view.state.changes(edits).desc;
+	// If the old anchor was deleted, keep the approximate position in the new document.
+	if (changes.mapPos(scroll.value.range.head, -1, MapMode.TrackDel) === null) return scroll;
+	return scroll.map(changes) ?? scroll;
 }
 
 export function selectSourceLines(view: EditorView, { startLine, endLine }: SourceLineRange): void {

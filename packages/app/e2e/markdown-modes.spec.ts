@@ -17,6 +17,37 @@ async function openLibrary(page: Page, app: ElectronApplication, root: string): 
 
 const selectFile = (page: Page, name: string) => page.locator(".library-sidebar, aside").first().locator(".asset-row").filter({ hasText: name }).first().click();
 
+test("Markdown keeps the reading position when edits arrive from disk", async ({ loomPage: page, electronApp }) => {
+	test.skip(!electronApp, "isolated Electron required");
+	const root = () => page.evaluate(async () => (await window.loom.getLibrarySnapshot()).rootPath);
+	await expect.poll(root).toBeTruthy();
+	const path = join((await root())!, "external-scroll.md");
+	const filler = Array.from({ length: 130 }, (_, index) => `Paragraph ${index}\n\n`);
+	const before = filler.slice(0, 55).join("");
+	const after = filler.slice(55).join("");
+	await writeFile(path, `${before}Reading anchor\n\nOld wording\n\n${after}`);
+	await selectFile(page, "external-scroll.md");
+	await page.getByRole("button", { name: "Reading mode", exact: true }).click();
+	const editor = page.getByRole("textbox", { name: "Edit external-scroll.md" });
+	const scroller = page.locator(".markdown-editor-input .cm-scroller");
+	await scroller.evaluate((element) => { element.scrollTop = 2400; });
+	const marker = editor.locator(".cm-line").filter({ hasText: /^Reading anchor$/ });
+	const offset = await marker.evaluate((line) => {
+		const scroll = line.closest(".cm-scroller")!;
+		scroll.scrollTop += line.getBoundingClientRect().top - scroll.getBoundingClientRect().top - 40;
+		return line.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+	});
+	await expect(marker).toBeInViewport();
+
+	const inserted = Array.from({ length: 18 }, (_, index) => `New opening paragraph ${index}\n\n`).join("");
+	await writeFile(path, `${inserted}${before}Reading anchor\n\nNew wording\n\n${after}`);
+	await expect(editor.getByText("New wording", { exact: true })).toBeInViewport({ timeout: 15_000 });
+	await expect(editor).toHaveAttribute("aria-readonly", "true");
+	await expect.poll(() => marker.evaluate((line, original) => Math.abs(
+		line.getBoundingClientRect().top - line.closest(".cm-scroller")!.getBoundingClientRect().top - original,
+	), offset)).toBeLessThan(4);
+});
+
 test("Markdown rewraps during a library resize without a frame at the old scroll position", async ({ loomPage: page, electronApp }) => {
 	test.skip(!electronApp, "isolated Electron required");
 	await electronApp!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setContentSize(1320, 850));

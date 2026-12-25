@@ -216,6 +216,9 @@ importers:
       d3-force:
         specifier: ^3.0.0
         version: 3.0.0
+      diff:
+        specifier: 8.0.4
+        version: 8.0.4
       electron:
         specifier: 38.2.2
         version: 38.2.2
