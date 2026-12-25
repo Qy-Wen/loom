@@ -4,6 +4,18 @@
 
 ## [Unreleased]
 
+## [v0.2.6]
+
+- Search the model picker when choosing a chat model.
+- While a reply is running, messages you send wait in a queue. Take a queued message back to edit it.
+- Chat messages render inline math.
+- Copying a message shows that it was copied. Editing an earlier message keeps the editor in view.
+- Refreshing history keeps tools in the order they ran. Tools run from the local library root.
+- Sign-in errors appear next to the provider controls.
+- Cloud backup shows how many files were checked separately from how much data was uploaded.
+- An external update to a Markdown note keeps your reading position.
+- Floating panel handles stay below the window chrome.
+
 ## [v0.2.5]
 
 - Install a local editor extension and use it to open matching library files. Its toolbar icons appear in the editor. An HTML preview asks before using MIDI.
